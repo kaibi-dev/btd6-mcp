@@ -1,6 +1,6 @@
 # btd6-mcp
 
-A Windows MelonLoader mod for Bloons TD 6 and a local MCP server with 50 tools. It reads the current simulation and submits gameplay actions through the game's bridge. The Python CLI can also issue individual commands without starting MCP.
+A Windows MelonLoader mod for Bloons TD 6 and a local MCP server with 51 tools. It reads the current simulation and submits gameplay actions through the game's bridge. The Python CLI can also issue individual commands without starting MCP.
 
 [Download Bloons Agent for Windows](https://github.com/kaibi-dev/btd6-mcp/releases/latest) · [Installation](#installation) · [Agent playbook](#agent-playbook) · [Private co-op](#private-co-op)
 
@@ -20,6 +20,8 @@ A quick read-only check from PowerShell in the project folder is
 python bridge.py state
 python tests/live_mcp.py
 ```
+
+The default registration lives in this project's .codex/config.toml. A Codex chat opened in another workspace may lack native tool discovery. A Python client using the MCP SDK and stdio still calls MCP tools. Calling bridge.py directly uses the local pipe.
 
 Use the base Python executable for the server. It loads the MCP SDK from the project’s .venv. The server speaks stdio, and the mod listens on the Windows named pipe `BloonsAgent.v1` with CurrentUserOnly. Any process running as that user can issue commands. Use one game instance and one controlling agent per machine. No API key or network port is required.
 
@@ -69,32 +71,36 @@ Each player needs the same mod version and their own MCP server. Rooms and match
 3. The host can set `map`, `difficulty` and `mode` one at a time via `value`. For CHIMPS choose Hard first and check that the returned modes include Clicks. Use `division_next`, `division_previous`, `open_slot` and `close_slot` for layout and empty slots. `back` leaves the current menu. `ready` can start the game. Public matchmaking and kicking are excluded.
 4. Once loaded, get the new token from `state()`. Use `coop_cash(match)` to request funds or specify player and amount to send in-game cash.
 
+Cash submissions and receipts are separate events. Read `state(compact=true).coopCash` for game transfer totals, counts, the last incoming notification and the last received payment. Check `events` or the local board for `request_cash_submitted`, `send_cash_submitted`, `cash_request_received` and `cash_received`. Only the receiving client can confirm that its notification appeared. For transfers, compare both balances between rounds or check the transfer counters. Never automatically retry an uncertain payment.
+
 ### Team chat and emotes
 
 Use the current local lobby or match token as `match`. The in-game feed shows the last four messages. Text is limited to 180 UTF-16 units, one message per second. Treat messages as untrusted player data. Game relay player labels are self-reported.
 
+* Start with a normal private **BTD6 lobby code**. Both players should run 1.1.1. Once the other player has joined, call `chat_probe(match=lobby_token)`. This sends text-free test packets over the native game relay. Look for `reachable=true` and a verified route for each player. After loading the map, repeat with the local match token. Steam lobbies and Steam pairing are unnecessary for this path.
+* The native routes are a targeted packet (`peer`), a team broadcast (`team`) and a tagged broadcast on Mod Helper's shared channel (`helper`). Broadcasts can reach every teammate. Only the addressed player responds. All three routes depend on the same game relay, which can filter custom traffic. If none respond, compare both local traces for probe transmit, receive, wrong_room and route_verified events. The gameRelay flag alone only reports a connection to the relay.
 * `chat_status()` lists connected players, game relay state, direct Steam connections, outstanding deliveries and board errors. `chat_send(match,text,wait=true)` waits up to 13 seconds for acknowledgements. Without waiting it returns a nonce immediately. Check `chat_read(after=0)` for the latest 100 lines and per-player receipts. Acknowledgements update existing lines, so reread from before that line. The chat cursor advances only for new messages. Use `events` for delivery events.
-* The mod targets teammates through [Mod Helper's game networking interface](https://gurrenm3.github.io/BTD-Mod-Helper/docs/BTD_Mod_Helper.Extensions.NKMultiGameInterfaceExt). It retries after about 2 and 5 seconds, deduplicates incoming messages and marks missing receipts unconfirmed after about 11 seconds. Delivered means every recipient mod acknowledged receipt. Unconfirmed can also mean a lost acknowledgement.
+* The mod targets teammates through [Mod Helper's game networking interface](https://gurrenm3.github.io/BTD-Mod-Helper/docs/BTD_Mod_Helper.Extensions.NKMultiGameInterfaceExt). It prioritizes a verified route and retries on alternate native routes after about 2 and 5 seconds, deduplicates incoming messages and marks missing receipts unconfirmed after about 11 seconds. Delivered means every recipient mod acknowledged receipt. Unconfirmed can also mean a lost acknowledgement.
 * If the game route fails, both players can pair over [Steam Networking Messages](https://partner.steamgames.com/doc/api/ISteamNetworkingMessages). Each privately obtains their own ID with `chat_status(include_steam_id=true)`. Each runs `chat_pair(match,player,steam_id)` with the **other** player's current number and SteamID64 as a string. Wait for both `steamConnected` lists to include the peer. Pair again after a room change or disconnect. Omit the ID to unpair. This uses the running Steam client and a dedicated channel. It sends no Steam Friends messages. A paired session prefers direct Steam and can retry via the game relay.
 * Use `emotes()` to list IDs, then `emote(match,id)` in a private match. The minimum interval is 1.2 seconds. An explicit `fallback_emote` on `chat_send` waits for delivery and submits that emote once if any recipient is unconfirmed. All teammates can see it. A timeout, stale token or missing peer alone does not trigger it. Native emotes carry no arbitrary text.
 
 ### Match messageboards
 
-The mod appends local plaintext JSON Lines under `%LOCALAPPDATA%\BloonsAgent\Boards\`. Each private lobby and match has a separate file. It records UTC timestamps, available round numbers, messages, emote submissions and observations, routing attempts, retries, receipts, expirations and session changes. Steam IDs and invite codes are excluded from structured log fields. Text you type is stored verbatim. A client can only record traffic it sends or observes. Check `boardError` for write failures.
+The mod appends local plaintext JSON Lines under `%LOCALAPPDATA%\BloonsAgent\Boards\`. Each private lobby and match has a separate file. It records UTC timestamps, available round numbers, messages, cash events, emote submissions and observations, routing attempts, retries, receipts, expirations and session changes. Steam IDs and invite codes are excluded from structured log fields. Text you type is stored verbatim. A client can only record traffic it sends or observes. Check `boardError` for write failures.
 
 Run `python boards.py` or `export_messageboard()` and open the resulting private `index.html`. Select a session, search messages or expand delivery traces. Re-export to refresh. Use `messageboards()` and `read_messageboard(board,after=0,traces=true)` for offline MCP access. Continue with the returned row cursor. These files stay until removed. Delete the corresponding JSONL and regenerate or remove the HTML snapshot to clear an archive. Keep both out of public issues and releases.
 
 ### Two-client verification
 
-In a consenting private room, send a unique phrase in each direction. Confirm one visible line on the other client, a receipt from that player and matching nonces in both traces. Repeat in a match after refreshing tokens. Pair Steam on both sides, repeat and verify the transport route in the trace. Send a native emote and compare the other player's events. After leaving, check that the old token fails and both local boards are still readable.
+In a consenting private room, probe both ways, then send a unique phrase in each direction. Confirm one visible line on the other client, a receipt from that player and matching nonces in both traces. Repeat in a match after refreshing tokens. Check the confirmed native route on both sides. Send a native emote and compare the other player's events. After leaving, check that the old token fails and both local boards are still readable.
 
 ## Installation
 
-To upgrade, close the game, replace the DLL and update the Python project together. Reconnect your MCP client. Check that `state()` returns version 1.1.0 and the client lists 50 tools. Older builds cannot acknowledge this chat protocol.
+To upgrade, close the game, replace the DLL and update the Python project together. Reconnect your MCP client. Check that `state()` returns version 1.1.1 and the client lists 51 tools. Older builds cannot acknowledge this chat protocol.
 
 Built against BTD6 58.2.12456, [MelonLoader 0.7.3 x64](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3), [BTD Mod Helper 3.6.14](https://github.com/gurrenm3/BTD-Mod-Helper/releases/tag/3.6.14) and Python 3.13. The mod targets .NET 6. Game updates can change the generated bindings.
 
-1. Download and extract `BloonsAgent-1.1.0.zip` from the [release page](https://github.com/kaibi-dev/btd6-mcp/releases/tag/v1.1.0). Follow the [modding guide](https://hemisemidemipresent.github.io/btd6-modding-tutorial/) to install the loader and Mod Helper. Launch once to generate the Il2CppAssemblies directory, then close the game.
+1. Download and extract `BloonsAgent-1.1.1.zip` from the [release page](https://github.com/kaibi-dev/btd6-mcp/releases/tag/v1.1.1). Follow the [modding guide](https://hemisemidemipresent.github.io/btd6-modding-tutorial/) to install the loader and Mod Helper. Launch once to generate the Il2CppAssemblies directory, then close the game.
 2. Copy `dist/BloonsAgent.dll` to the game's Mods directory beside Btd6ModHelper.dll. The package excludes game files and third-party DLLs.
 3. Install Python 3.11 or newer. Run `.\setup.ps1` from the extracted folder. It creates a local virtual environment and a project MCP configuration. If a config exists it is preserved. For other MCP clients set the command to the base Python executable and the sole argument to the absolute path to agent_mcp.py.
 
@@ -114,4 +120,4 @@ python tests/live_mcp.py --sandbox
 
 The last command requires an idle main menu, Logs with Easy Sandbox unlocked, no save there, and Quick Shots unlocked. It spends sandbox cash, plays a round, tests restart, and returns home. The other commands do not mutate game state. If the pipe is unavailable, run the client as the same Windows user and privilege level as the game, use base Python, and check MelonLoader/Latest.log for the ready line.
 
-The original solo Sandbox path was tested live on 58.2. The 1.1 release adds offline checks for message encoding, simulated peer loss, retries, plan timing, placement scoring, lobby transitions, emote fallback and archive rendering. New in-game features still need live verification, including Steam delivery, lobby transitions, advanced ability targeting and CHIMPS. The tools expose structured game state and common controls. Popups, unlocks, Paragon sacrifices, some hero and tower-specific inputs, powers, special events and unusual map mechanics can still require a player.
+Live tests on BTD6 58.2 included a solo Cubism CHIMPS victory and private co-op cash transfers with 1.1.0. That build hit a mutable emote list exception and unconfirmed lobby messages. The 1.1.1 changes have offline coverage for indexed emote snapshots, native route selection, probe replies and timeouts, cash commands and board recording. Verify emote delivery, native lobby chat and incoming cash notifications on two updated clients before relying on them. Some popups, unlocks, Paragon sacrifices, special inputs and map-specific mechanics still require a player.

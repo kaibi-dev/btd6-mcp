@@ -27,6 +27,31 @@ var invalid = new[] {
 };
 foreach (var message in invalid) Check(ChatPacket.Decode(message) == null, "Rejected malformed chat");
 
+var native = new NativeChat();
+native.Begin(new[] { 1 }, 200);
+var pong = original with { kind = "pong", player = 1, to = 2, text = "", route = "team", nonce = native.ProbeId! };
+Check(!native.Confirm(pong with { nonce = original.nonce }, 205), "Stale probe");
+Check(!native.Confirm(pong with { player = 3 }, 210), "Unexpected peer");
+Check(!native.Confirm(pong, 6500), "Late response");
+Check(native.Confirm(pong, 250) && native.Route(1,1) == "team", "Prioritize confirmed team route");
+Check(native.Route(1,2) == "peer" && native.Route(1,3) == "helper", "Different retries");
+native.Prune(Array.Empty<int>());
+Check(native.Verified(1).Length == 0 && !native.Confirm(pong, 260), "Forget departed peer");
+var wrapped = original with { route = "helper", relay = ChatPacket.Room("lobby-relay", "code") };
+Check(NativeChat.Unwrap(NativeChat.Wrap(wrapped)) == wrapped, "Helper envelope round-trip");
+Check(NativeChat.Unwrap(wire) == null && NativeChat.Unwrap("{}"u8.ToArray()) == null &&
+    NativeChat.Unwrap("other mod"u8.ToArray()) == null, "Do not claim unrelated traffic");
+Check(NativeChat.SameRoom(wrapped, lobby, wrapped.relay) && !NativeChat.SameRoom(wrapped, lobby, null) &&
+    !NativeChat.SameRoom(wrapped, lobby, ChatPacket.Room("game-relay", "code")), "Independent relay scope");
+var legacy = JsonSerializer.SerializeToUtf8Bytes(new {original.nonce,original.player,original.text,original.room,original.to,original.kind});
+Check(ChatPacket.Decode(legacy) == original, "Compatibility with 1.1.0");
+var mutable = new List<string> { "one", "two", "three" };
+var snapshot = EmoteSnapshot.Read(() => mutable.Count, i => {
+    if (i == 1 && mutable.Count == 3) mutable.RemoveAt(2);
+    return mutable[i];
+});
+Check(snapshot.SequenceEqual(new[] { "one", "two" }), "Indexed snapshot retries a changing emote list");
+
 var sender = new Delivery();
 var receiver = new Delivery();
 var attempts = new List<(int peer, int attempt)>();
@@ -88,4 +113,4 @@ foreach (var bad in new[] { "[]", """[{"op":"restart"}]""", """[{"op":"start","r
     try { Plan(bad); throw new Exception("Invalid plan accepted"); }
     catch (ArgumentException) { }
 }
-Console.WriteLine("Chat codec, two-peer retry simulation, receipt isolation, expiry and micro timeline passed.");
+Console.WriteLine("Native routes, probes, emote snapshot, chat codec, retry, receipts, expiry and timeline passed.");

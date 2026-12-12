@@ -17,7 +17,7 @@ async def main():
         await client.initialize()
         tools = await client.list_tools()
         print(len(tools.tools), "tools")
-        assert len(tools.tools) >= 50
+        assert len(tools.tools) >= 51
 
         async def run(name, expect_error=False, **args):
             response = await client.call_tool(name, args)
@@ -37,7 +37,7 @@ async def main():
         if "--sandbox" not in sys.argv:
             return
         assert status["phase"] == "menu"
-        assert status.get("version") == "1.1.0"
+        assert status.get("version") == "1.1.1"
         assert (await run("lobby_state"))["screen"] == "main"
         logs = next(m for m in await run("maps") if m["id"] == "Logs")
         assert not logs["saved"] and logs["unlocked"]

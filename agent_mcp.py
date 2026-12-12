@@ -184,7 +184,7 @@ def wait_for(match: str, condition: Literal["round_end", "cash", "chat", "event"
 
 @mcp.tool()
 def coop_cash(match: str, player: int | None = None, amount: int | None = None):
-    """Request cash with no arguments after match, or send match cash by specifying both player and amount."""
+    """Request team cash with just match, or send match cash using both player and amount. Submission is local. Inspect state.coopCash totals and recipient events for confirmation."""
     if player is None and amount is None:
         return call("request_cash", match=match)
     if player is None or amount is None:
@@ -367,8 +367,26 @@ def emote(match: str, id: str):
 
 @mcp.tool()
 def chat_status(include_steam_id: bool = False):
-    """Check private room, peers, transport, handshake, pending packets and log errors. Only request your SteamID64 when pairing privately."""
+    """Check private room, verified native routes, pending packets and errors. Game relay connectivity alone does not establish chat delivery."""
     return call("chat_status", include_steam_id=include_steam_id)
+
+
+@mcp.tool()
+def chat_probe(match: str):
+    """Send text-free probes over the BTD6 game relay to private teammates running 1.1.1+. Use the local lobby token or match token. Wait up to six seconds for replies. No Steam pairing required."""
+    probe = call("chat_probe", match=match)
+    deadline = time.monotonic() + 6
+    while True:
+        time.sleep(.25)
+        status = call("chat_status", match=match)
+        if status.get("probeId") != probe["probeId"]:
+            raise GameError("Probe replaced or room changed")
+        routes = {entry["player"]: entry["verified"] for entry in status["nativeRoutes"]}
+        missing = [p for p in probe["peers"] if not routes.get(p)]
+        if not missing or time.monotonic() >= deadline:
+            return {"match": match, "reachable": not missing, "unconfirmed": missing,
+                    "nativeRoutes": status["nativeRoutes"], "gameRelay": status["gameRelay"],
+                    "diagnostics": {k: status.get(k) for k in ("relayPeer", "wrongRoom", "wrongPeer", "malformed", "boardError")}}
 
 
 @mcp.tool()

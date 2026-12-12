@@ -50,6 +50,12 @@ class BoardTests(unittest.TestCase):
         self.assertIn("unconfirmed", html)
         self.assertNotIn("/*ARCHIVE*/[]", html)
 
+    def test_cash_observations_are_distinct_from_submissions(self):
+        kinds = ["request_cash_submitted", "cash_request_received", "send_cash_submitted", "cash_received"]
+        path = self.root / (self.board + ".jsonl")
+        path.write_text("".join(json.dumps({"kind": k, "data": {"player": 1}}) + "\n" for k in kinds))
+        self.assertEqual([e["kind"] for e in boards.read(self.board)["entries"]], kinds)
+
 
 class AgentTests(unittest.TestCase):
     def test_discovery(self):
@@ -57,7 +63,39 @@ class AgentTests(unittest.TestCase):
         self.assertTrue({"heroes", "abilities", "lobby_connect", "lobby_action", "micro", "chat_pair",
                          "emotes", "chat_status", "read_messageboard", "export_messageboard"} <= tools.keys())
         self.assertIn("steps", tools["micro"].inputSchema["required"])
-        self.assertEqual(len(tools), 50)
+        self.assertEqual(len(tools), 51)
+
+    @patch("agent_mcp.time.sleep")
+    @patch("agent_mcp.call")
+    def test_probe_counts_only_confirmed_players(self, call, _):
+        call.side_effect = [dict(probeId="abc", peers=[1, 3]),
+                            dict(probeId="abc", gameRelay=True, nativeRoutes=[dict(player=1, verified=["team"])]),
+                            dict(probeId="abc", gameRelay=True, nativeRoutes=[dict(player=1, verified=["team"]),
+                                                                           dict(player=3, verified=["helper"])])]
+        self.assertTrue(agent.chat_probe("room")["reachable"])
+        self.assertEqual(call.call_count, 3)
+        self.assertTrue(all(c.kwargs.get("match") == "room" for c in call.call_args_list))
+
+    @patch("agent_mcp.time.sleep")
+    @patch("agent_mcp.time.monotonic", side_effect=[0, 7])
+    @patch("agent_mcp.call")
+    def test_relay_is_not_delivery(self, call, *_):
+        call.side_effect = [dict(probeId="x", peers=[1]),
+                            dict(probeId="x", gameRelay=True, nativeRoutes=[dict(player=1, verified=[])])]
+        result = agent.chat_probe("room")
+        self.assertFalse(result["reachable"])
+        self.assertEqual(result["unconfirmed"], [1])
+
+    @patch("agent_mcp.call")
+    def test_cash_commands_exactly_once(self, call):
+        agent.coop_cash("room")
+        call.assert_called_once_with("request_cash", match="room")
+        call.reset_mock()
+        agent.coop_cash("room", 1, 140)
+        call.assert_called_once_with("send_cash", match="room", player=1, amount=140)
+        with self.assertRaises(GameError):
+            agent.coop_cash("room", player=1)
+        self.assertEqual(call.call_count, 1)
 
     @patch("agent_mcp.time.sleep")
     @patch("agent_mcp.call")

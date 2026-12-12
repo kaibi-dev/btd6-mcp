@@ -8,5 +8,6 @@
   <ItemGroup>
     <Compile Include="../../mod/ChatPacket.cs" Link="ChatPacket.cs" />
     <Compile Include="../../mod/Timeline.cs" Link="Timeline.cs" />
+    <Compile Include="../../mod/EmoteSnapshot.cs" Link="EmoteSnapshot.cs" />
   </ItemGroup>
 </Project>

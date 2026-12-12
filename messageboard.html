@@ -29,15 +29,18 @@ function draw(){
  if(!b){$("summary").textContent="No co-op messages recorded yet.";return}
  const query=$("filter").value.toLowerCase();
  for(const row of b.entries){
-  const k=row.kind, d=row.data||row, talk=["outgoing","incoming","imported","emote","emote_submitted"].includes(k);
+  const k=row.kind, d=row.data||row, talk=["outgoing","incoming","imported","emote","emote_submitted",
+    "request_cash_submitted","send_cash_submitted","cash_received","cash_request_received"].includes(k);
   if(!talk&&!$("trace").checked||!JSON.stringify(row).toLowerCase().includes(query))continue;
   const line=add(feed,"article","",talk?k:"trace");
   const stamp=add(line,"div",fmt(row.at),"stamp");if(row.round)add(stamp,"div","Round "+row.round);
   const body=add(line,"section","");
   if(!talk){add(body,"b",k);add(body,"p",JSON.stringify(row.data||row));continue}
-  const local=row.local||k==="outgoing"||k==="emote_submitted";
-  add(body,"b",(local?"You · ":"")+"P"+d.player+(k.startsWith("emote")?" · Emote":""));
-  add(body,"p",d.text||d.id);
+  const local=row.local||k==="outgoing"||k.endsWith("_submitted");
+  add(body,"b",(local?"You · ":"")+"P"+(d.player??d.from)+(k.startsWith("emote")?" · Emote":""));
+  const cash={request_cash_submitted:"Cash request submitted",cash_request_received:"Cash request received",
+    send_cash_submitted:"Transfer submitted · $"+d.amount+" to P"+d.to,cash_received:"Cash received · $"+d.amount};
+  add(body,"p",cash[k]||d.text||d.id);
   if(k==="imported")add(body,"small","Imported · delivery unknown");
   if(k==="outgoing")add(body,"small",(d.recipients||[]).map(p=>"P"+p+" "+(row.receipts?.[p]||"pending")).join(" · "));
   if($("trace").checked)add(body,"p",JSON.stringify(row),"trace");

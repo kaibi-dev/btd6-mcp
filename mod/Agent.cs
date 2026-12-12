@@ -22,7 +22,7 @@ namespace BloonsAgent;
 
 public sealed partial class Agent : BloonsTD6Mod
 {
-    internal const string ModVersion = "1.1.0";
+    internal const string ModVersion = "1.1.1";
     private PipeHost? host;
     private string match = "";
     private string phase = "loading";
@@ -54,6 +54,7 @@ public sealed partial class Agent : BloonsTD6Mod
     private void Reset(string next)
     {
         plan = null;
+        lastRequest = lastTransfer = null;
         lobbyPointer = IntPtr.Zero;
         match = next == "playing" ? Guid.NewGuid().ToString("N")[..12] : "";
         phase = next;
@@ -102,7 +103,7 @@ public sealed partial class Agent : BloonsTD6Mod
         var op = Arg(j, "op");
         if (op == "heroes") return HeroMenu(j);
         if (op is "lobby_state" or "lobby_action") return Lobby(j, op == "lobby_state");
-        if (op is "chat_read" or "chat_send" or "chat_pair" or "chat_status") return Chat(op, j);
+        if (op is "chat_read" or "chat_send" or "chat_pair" or "chat_status" or "chat_probe") return Chat(op, j);
         if (op == "events")
         {
             long after = j.TryGetProperty("after", out var cursor) ? cursor.GetInt64() : 0;

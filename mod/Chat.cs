@@ -10,7 +10,11 @@ namespace BloonsAgent;
 public sealed partial class Agent
 {
     private const string Channel = "BAG2";
-    private sealed record Room(string token, string key, int self, int[] peers, NKMultiGameInterface? net);
+    private sealed record Room(string token, string key, int self, int[] peers, NKMultiGameInterface? net)
+    {
+        public string? RelayKey => string.IsNullOrWhiteSpace(net?.MatchID) ? null :
+            ChatPacket.Room(Ready ? "game-relay" : "lobby-relay", net.MatchID);
+    }
     private sealed record Line(long seq, ChatPacket message, bool local, int[] recipients)
     {
         public HashSet<int> confirmed { get; } = new();
@@ -24,6 +28,8 @@ public sealed partial class Agent
     private readonly SteamChat steam = new();
     private readonly Dictionary<int, (ChatPacket hello, long next, int count)> handshakes = new();
     private Delivery delivery = new();
+    private NativeChat native = new();
+    private int wrongRoom, malformed, wrongPeer;
     private long chatSeq, lastSend, nextChatPoll;
     private bool expanded = true;
     private string board = "";
@@ -54,6 +60,8 @@ public sealed partial class Agent
         board = "";
         boardError = null;
         delivery = new Delivery();
+        native = new NativeChat();
+        wrongRoom = malformed = wrongPeer = 0;
         handshakes.Clear();
         steam.Clear();
         transcript.Clear();
@@ -99,15 +107,20 @@ public sealed partial class Agent
 
     public override bool ActOnMessage(Message message)
     {
-        if (message.code != Channel)
+        if (message.code == PeerTargetedMessage.CODE)
         {
-            if (message.code != PeerTargetedMessage.CODE) return false;
             var inner = message.TryCast<PeerTargetedMessage>()?.Message;
-            if (inner == null || inner.code != Channel) return false;
+            if (inner == null) return false;
             message = inner;
         }
-        if (message.bytes != null && message.bytes.Length <= ChatPacket.MaxBytes && incoming.Count < 128 &&
-            ChatPacket.Decode((byte[])message.bytes) is { } packet) incoming.Enqueue(packet);
+        bool shared = message.code == NativeChat.HelperCode;
+        if (!shared && message.code != Channel) return false;
+        var bytes = message.bytes;
+        var packet = bytes == null || bytes.Length > ChatPacket.MaxBytes ? null :
+            shared ? NativeChat.Unwrap((byte[])bytes) : ChatPacket.Decode((byte[])bytes);
+        if (packet == null && shared) return false;
+        if (packet != null && incoming.Count < 128) incoming.Enqueue(packet);
+        else Interlocked.Increment(ref malformed);
         return true;
     }
 
@@ -123,7 +136,7 @@ public sealed partial class Agent
 
     private void Transmit(Room r, ChatPacket p, int attempt, bool direct)
     {
-        string route = direct ? "steam" : "game";
+        string route = direct ? "steam" : p.route;
         string? error = null;
         try
         {
@@ -132,7 +145,10 @@ public sealed partial class Agent
             else
             {
                 Require(r.net != null && r.net.IsConnected, "Game relay offline");
-                r.net!.SendToPeer(p.to, new Message(Channel, p.Encode()));
+                p = p with { relay = r.RelayKey };
+                if (route == "peer") r.net!.SendToPeer(p.to, new Message(Channel, p.Encode()));
+                else if (route == "team") r.net!.SendMessage(new Message(Channel, p.Encode()));
+                else r.net!.SendMessage(new Message(NativeChat.HelperCode, NativeChat.Wrap(p)));
             }
         }
         catch (Exception e) { error = e is InvalidOperationException ? e.Message : e.GetType().Name; }
@@ -141,13 +157,32 @@ public sealed partial class Agent
 
     private void Receive(Room r, ChatPacket p, bool direct)
     {
-        if (p.room != r.key || p.to != r.self || !r.peers.Contains(p.player)) return;
-        string route = direct ? "steam" : "game";
+        if (p.to != r.self) return;
+        if (!r.peers.Contains(p.player)) { wrongPeer++; return; }
+        if (!NativeChat.SameRoom(p, r.key, direct ? null : r.RelayKey))
+        {
+            wrongRoom++;
+            Log("wrong_room", new { p.player, p.route, p.kind });
+            return;
+        }
+        string route = direct ? "steam" : p.route;
         Log("receive", new { p.nonce, p.player, p.kind, route });
+        if (!direct && p.kind == "probe")
+        {
+            Transmit(r, new(p.nonce, r.self, "", p.room, p.player, "pong", route), 1, false);
+            return;
+        }
+        if (!direct && p.kind == "pong")
+        {
+            if (native.Confirm(p, Environment.TickCount64))
+                Log("route_verified", new { p.player, route });
+            return;
+        }
         if (p.kind == "ack")
         {
-            if (delivery.Acknowledge(p))
+            if (delivery.Acknowledge(p with { room = r.key }))
             {
+                if (!direct) native.Confirm(p, Environment.TickCount64);
                 transcript.FirstOrDefault(x => x.local && x.message.nonce == p.nonce)?.confirmed.Add(p.player);
                 Log("delivered", new { p.nonce, p.player, route });
                 Emit("chat_delivered", new { p.nonce, p.player, route });
@@ -156,7 +191,7 @@ public sealed partial class Agent
         }
         if (p.kind == "message" && delivery.First(p)) Append(p, false, new[] { r.self });
         if (p.kind == "message" || direct && p.kind == "hello")
-            Transmit(r, new(p.nonce, r.self, "", p.room, p.player, p.kind == "hello" ? "welcome" : "ack"), 1, direct);
+            Transmit(r, new(p.nonce, r.self, "", p.room, p.player, p.kind == "hello" ? "welcome" : "ack", p.route), 1, direct);
     }
 
     private void DrainChat()
@@ -178,6 +213,7 @@ public sealed partial class Agent
                 return;
             }
             EnsureBoard(r);
+            native.Prune(r.peers);
             for (int i = 0; i < 16 && incoming.TryDequeue(out var packet); i++) Receive(r, packet, false);
             foreach (int peer in steam.Paired.Except(r.peers).ToArray())
             {
@@ -217,7 +253,7 @@ public sealed partial class Agent
     }
 
     private void TickDelivery(Room r, long now) => delivery.Tick(now, (p, n) =>
-        Transmit(r, p, n, steam.Ready(p.to) && n != 2), p => {
+        Transmit(r, p with { route = native.Route(p.to, n) }, n, steam.Ready(p.to) && n != 2), p => {
             transcript.FirstOrDefault(x => x.local && x.message.nonce == p.nonce)?.unconfirmed.Add(p.to);
             Log("unconfirmed", new { p.nonce, p.to });
             Emit("chat_unconfirmed", new { p.nonce, p.to });
@@ -237,11 +273,24 @@ public sealed partial class Agent
         }
         if (op == "chat_status") return new {
             match = r.token, player = r.self, r.peers, gameRelay = r.net?.IsConnected == true,
+            relayPeer = r.net?.PeerID, probeId = native.ProbeId, wrongRoom, wrongPeer, malformed,
+            nativeRoutes = r.peers.Select(player => new { player, verified = native.Verified(player) }).ToArray(),
             steamPaired = steam.Paired, steamConnected = steam.Connected, steamError = steam.Error,
             steamId = j.TryGetProperty("include_steam_id", out var show) && show.GetBoolean() ? SteamChat.LocalId() : null,
             chatSeq, board, boardError, pending = delivery.Queue.Select(p => new { p.Packet.nonce, p.Packet.to, p.Attempt }).ToArray()
         };
         Require(Arg(j, "match") == r.token, "Stale match or lobby");
+        if (op == "chat_probe")
+        {
+            Require(r.peers.Length > 0 && r.net?.IsConnected == true, "No connected game peers");
+            long started = Environment.TickCount64;
+            Require(native.ProbeId == null || started - native.Started >= 6000, "Wait for the previous probe");
+            native.Begin(r.peers, started);
+            foreach (var peer in r.peers)
+                foreach (var route in NativeChat.Routes)
+                    Transmit(r, new(native.ProbeId!, r.self, "", r.key, peer, "probe", route), 1, false);
+            return new { match = r.token, probeId = native.ProbeId, r.peers };
+        }
         if (op == "chat_pair")
         {
             int player = Int(j, "player", -1, 1, 4);

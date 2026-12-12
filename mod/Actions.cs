@@ -124,16 +124,17 @@ public sealed partial class Agent
                 break;
             }
             case "request_cash":
-                Require(I.IsCoop, "Co-op only");
+                Require(I.IsCoop && I.IsCoOpReady() && I.coopGame.AllPlayers.ToList().Any(
+                    x => x.PlayerNumber != p && !x.IsDisconnected), "No connected teammate");
                 B.RequestCash(p);
-                break;
+                return CashSubmitted(op, p);
             case "send_cash":
-                Require(I.IsCoop, "Co-op only");
+                Require(I.IsCoop && I.IsCoOpReady(), "Co-op is not ready");
                 int to = Int(j, "player", -1, 1, 4);
                 int amount = Int(j, "amount", -1, 1, 100000000);
                 Require(to != p && amount <= cash && I.coopGame.AllPlayers.ToList().Any(x => x.PlayerNumber == to && !x.IsDisconnected), "Invalid recipient or amount");
                 B.SendCash(p, to, amount);
-                break;
+                return CashSubmitted(op, p, to, amount);
             default: throw new ArgumentException("Unknown operation");
         }
         return new { submitted = op, match, seq };

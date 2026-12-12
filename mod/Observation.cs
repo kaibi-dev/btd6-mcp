@@ -34,6 +34,7 @@ public sealed partial class Agent
             autoStart = B.Simulation.autoPlay, freeplay = I.IsFreePlay,
             lives = B.GetHealth(), shield = B.GetShield(), cash = B.GetCash(p), availableCash = B.GetAvailableCash(p),
             player = p, coop = I.IsCoop, players = B.GetPlayerCount(), hero = I.SelectedHero,
+            coopCash = I.IsCoop && !Game.instance.IsInPublicCoop() ? CashStatus() : null,
             team = I.IsCoop && I.coopGame != null ? I.coopGame.AllPlayers.ToList().Select(x => new {
                 player = x.PlayerNumber, hero = x.Info?.hero, disconnected = x.IsDisconnected,
                 cash = B.IsCashManagerSetupForPlayer(x.PlayerNumber) ? B.GetCash(x.PlayerNumber) : (double?)null

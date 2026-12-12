@@ -180,21 +180,40 @@ public sealed partial class Agent
         Require(I.IsCoop && I.IsCoOpReady() && !Game.instance.IsInPublicCoop(), "Private co-op required");
         var manager = UnityEngine.Object.FindObjectOfType<EmotesManager>();
         if (manager == null) throw new InvalidOperationException("Emote UI has not loaded");
-        var ids = new HashSet<string>(manager.GetAllPurchasedEmotes(true).ToList());
+        // Mod Helper's IL2CPP enumerator can throw MoveNextRare on this live list.
+        // Copy by index before touching the emote catalog or the UI.
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        string? warning = null;
+        try
+        {
+            var owned = manager.GetAllPurchasedEmotes(true);
+            if (owned != null) ids.UnionWith(EmoteSnapshot.Read(() => owned.Count, i => owned[i]));
+        }
+        catch (Exception ex) { warning = ex.GetType().Name; }
         var data = GameData.Instance.emoteData;
-        foreach (var e in data.AllEmotes.ToList())
-            if (e.standardEmote || manager.emoteGODict?.ContainsKey(e.id) == true) ids.Add(e.id);
-        if (data.StandardHeroEmote != null) ids.Add(data.StandardHeroEmote.id);
+        var catalog = data.emotes;
+        var entries = EmoteSnapshot.Read(() => catalog.Count, i => catalog[i]);
+        var hero = data.StandardHeroEmote;
+        if (hero != null) { ids.Add(hero.id); entries.Add(hero); }
+        foreach (var e in entries)
+            if (e != null && !string.IsNullOrWhiteSpace(e.id) &&
+                (e.standardEmote || manager.emoteGODict?.ContainsKey(e.id) == true)) ids.Add(e.id);
         ids.RemoveWhere(string.IsNullOrWhiteSpace);
-        if (!send) return new { match, emotes = ids.OrderBy(x => x).Select(id => {
-            var e = data.GetEmote(id);
+        if (!send) return new { match, purchasedListWarning = warning, emotes = ids.OrderBy(x => x).Select(id => {
+            var e = entries.FirstOrDefault(entry => entry != null && entry.id == id);
             return new { id, text = e?.textLocString, standard = e?.standardEmote, duration = e?.displayDuration };
         }).ToArray() };
         var selected = Arg(j, "id");
         Require(ids.Contains(selected), "Emote unavailable. Use emotes first.");
         long now = Environment.TickCount64;
         Require(now - lastEmote >= 1200, "Wait before sending another emote");
-        manager.EmoteClicked(selected);
+        if (board == "" && CurrentRoom() is { } room) EnsureBoard(room);
+        try { manager.EmoteClicked(selected); }
+        catch (Exception e)
+        {
+            Log("emote_error", new { id = selected, error = e.GetType().Name });
+            throw;
+        }
         lastEmote = now;
         Emit("emote_submitted", selected);
         Log("emote_submitted", new { player = PlayerId, id = selected });

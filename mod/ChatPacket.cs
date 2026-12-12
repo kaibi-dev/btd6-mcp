@@ -4,7 +4,8 @@ using System.Text;
 
 namespace BloonsAgent;
 
-internal sealed record ChatPacket(string nonce, int player, string text, string room, int to, string kind = "message")
+internal sealed record ChatPacket(string nonce, int player, string text, string room, int to, string kind = "message",
+    string route = "peer", string? relay = null)
 {
     public const int MaxBytes = 1536;
     public static bool Valid(string? s) => !string.IsNullOrWhiteSpace(s) && s.Length <= 180
@@ -21,10 +22,11 @@ internal sealed record ChatPacket(string nonce, int player, string text, string 
         {
             var p = JsonSerializer.Deserialize<ChatPacket>(data);
             if (p == null || !Guid.TryParseExact(p.nonce, "N", out _) || p.room?.Length != 24 ||
-                p.player is < 1 or > 4 || p.to is < 1 or > 4 || p.player == p.to) return null;
+                p.player is < 1 or > 4 || p.to is < 1 or > 4 || p.player == p.to ||
+                p.route is not ("peer" or "team" or "helper") || p.relay is { Length: not 24 }) return null;
             return p.kind switch {
                 "message" when Valid(p.text) => p,
-                "ack" or "hello" or "welcome" when p.text == "" => p,
+                "ack" or "hello" or "welcome" or "probe" or "pong" when p.text == "" => p,
                 _ => null
             };
         }
@@ -32,6 +34,61 @@ internal sealed record ChatPacket(string nonce, int player, string text, string 
     }
 
     public byte[] Encode() => JsonSerializer.SerializeToUtf8Bytes(this);
+}
+
+internal sealed class NativeChat
+{
+    public const string HelperCode = "BTD6_ModHelper";
+    public static readonly string[] Routes = { "peer", "team", "helper" };
+    private readonly Dictionary<int, HashSet<string>> verified = new();
+    private readonly Dictionary<int, string> probes = new();
+    public string? ProbeId { get; private set; }
+    public long Started { get; private set; }
+
+    // On the shared Mod Helper code, claim only our own explicitly tagged envelope.
+    private sealed record Envelope(string protocol, ChatPacket packet);
+    public static byte[] Wrap(ChatPacket packet) =>
+        JsonSerializer.SerializeToUtf8Bytes(new Envelope("bloons-agent/2", packet));
+    public static ChatPacket? Unwrap(byte[] bytes)
+    {
+        if (bytes.Length > ChatPacket.MaxBytes) return null;
+        try
+        {
+            var e = JsonSerializer.Deserialize<Envelope>(bytes);
+            return e is { protocol: "bloons-agent/2", packet.route: "helper" } ?
+                ChatPacket.Decode(e.packet.Encode()) : null;
+        }
+        catch (JsonException) { return null; }
+    }
+
+    public void Begin(IEnumerable<int> peers, long now)
+    {
+        ProbeId = Guid.NewGuid().ToString("N");
+        Started = now;
+        verified.Clear();
+        probes.Clear();
+        foreach (int peer in peers) probes[peer] = ProbeId;
+    }
+
+    public void Prune(int[] peers)
+    {
+        foreach (var peer in verified.Keys.Except(peers).ToArray()) verified.Remove(peer);
+        foreach (var peer in probes.Keys.Except(peers).ToArray()) probes.Remove(peer);
+    }
+
+    public bool Confirm(ChatPacket p, long now)
+    {
+        if (p.kind == "pong" && (now - Started > 6000 || probes.GetValueOrDefault(p.player) != p.nonce))
+            return false;
+        if (p.kind is not ("ack" or "pong")) return false;
+        if (!verified.TryGetValue(p.player, out var routes)) verified[p.player] = routes = new();
+        return routes.Add(p.route);
+    }
+
+    public string[] Verified(int peer) => Routes.Where(r => verified.GetValueOrDefault(peer)?.Contains(r) == true).ToArray();
+    public string Route(int peer, int attempt) => Verified(peer).Concat(Routes).Distinct().ElementAt(attempt - 1);
+    public static bool SameRoom(ChatPacket packet, string room, string? relay) =>
+        packet.room == room || (relay != null && packet.relay == relay);
 }
 
 // Owns retries and deduplication. One logical chat line can have several transport attempts.
