@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <GameDir Condition="'$(GameDir)' == ''">$(BTD6_DIR)</GameDir>
+    <Loader>$(GameDir)\MelonLoader</Loader>
+    <AssemblyName>BloonsAgent</AssemblyName>
+    <DebugType>embedded</DebugType>
+    <PathMap>$(MSBuildProjectDirectory)=/_/mod</PathMap>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="$(Loader)\net6\MelonLoader.dll;$(Loader)\net6\Il2CppInterop.Runtime.dll;$(Loader)\net6\0Harmony.dll;$(GameDir)\Mods\Btd6ModHelper.dll" Private="false" />
+    <Reference Include="$(Loader)\Il2CppAssemblies\*.dll" Private="false" />
+  </ItemGroup>
+  <Target Name="CheckGame" BeforeTargets="ResolveReferences">
+    <Error Condition="!Exists('$(Loader)\Il2CppAssemblies\Assembly-CSharp.dll') Or !Exists('$(GameDir)\Mods\Btd6ModHelper.dll')" Text="Set BTD6_DIR to your modded game folder and start it once with Mod Helper installed." />
+  </Target>
+</Project>

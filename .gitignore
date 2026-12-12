@@ -1,0 +1,10 @@
+.dev/
+.codex/
+.env
+.env.*
+.venv/
+**/bin/
+**/obj/
+**/__pycache__/
+*.user
+dist/
