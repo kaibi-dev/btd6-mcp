@@ -9,13 +9,17 @@ internal sealed class SteamChat
 {
     private const int Channel = 0x42413632;
     private const int Reliable = 8;
+    private const int AutoRestartBrokenSession = 32;
     private const string Api = "steam_api64";
     private readonly Dictionary<int, ulong> peers = new();
     private readonly HashSet<int> live = new();
     public int[] Paired => peers.Keys.ToArray();
     public int[] Connected => live.ToArray();
     public bool Ready(int player) => live.Contains(player);
-    public string? Error { get; private set; }
+    private string? pollError;
+    private readonly Dictionary<int, string> sendErrors = new();
+    public string? Error => pollError ?? sendErrors.Values.FirstOrDefault();
+    public Dictionary<int, string> SendErrors => new(sendErrors);
 
     [DllImport(Api)] private static extern IntPtr SteamAPI_SteamNetworkingMessages_SteamAPI_v002();
     [DllImport(Api)] private static extern void SteamAPI_SteamNetworkingIdentity_SetSteamID64([In, Out] byte[] id, ulong value);
@@ -50,33 +54,47 @@ internal sealed class SteamChat
             peers.Any(kv => kv.Value == value && kv.Key != player))
             throw new ArgumentException("Enter the other player's SteamID64");
         _ = Client();
-        Unpair(player);
+        if (peers.GetValueOrDefault(player) != value) Unpair(player);
         peers[player] = value;
-        Error = null;
+        sendErrors.Remove(player);
     }
 
     public void Unpair(int player)
     {
         live.Remove(player);
+        sendErrors.Remove(player);
         if (peers.Remove(player, out var id))
         {
             try { SteamAPI_ISteamNetworkingMessages_CloseChannelWithUser(Client(), Identity(id), Channel); }
-            catch (Exception e) { Error = e.GetType().Name; }
+            catch (Exception e) { pollError = e.GetType().Name; }
         }
     }
 
     public void Clear()
     {
         foreach (int player in Paired) Unpair(player);
-        Error = null;
+        pollError = null;
+        sendErrors.Clear();
     }
 
     public void Send(ChatPacket packet)
     {
-        var bytes = packet.Encode();
-        int result = SteamAPI_ISteamNetworkingMessages_SendMessageToUser(Client(), Identity(peers[packet.to]),
-            bytes, (uint)bytes.Length, Reliable, Channel);
-        if (result != 1) throw new InvalidOperationException($"Steam send returned {result}");
+        try
+        {
+            var bytes = packet.Encode();
+            // Restart a failed session only during an explicitly requested pairing.
+            int flags = packet.kind == "hello" ? Reliable | AutoRestartBrokenSession : Reliable;
+            int result = SteamAPI_ISteamNetworkingMessages_SendMessageToUser(Client(), Identity(peers[packet.to]),
+                bytes, (uint)bytes.Length, flags, Channel);
+            if (result != 1) throw new InvalidOperationException($"Steam send returned {(Result)result} ({result})");
+            sendErrors.Remove(packet.to);
+        }
+        catch (Exception e)
+        {
+            sendErrors[packet.to] = e is InvalidOperationException ? e.Message : e.GetType().Name;
+            if (packet.kind != "hello") live.Remove(packet.to);
+            throw;
+        }
     }
 
     public void Poll(string room, int self, Action<ChatPacket> accept)
@@ -105,8 +123,8 @@ internal sealed class SteamChat
                 }
                 finally { SteamAPI_SteamNetworkingMessage_t_Release(msg); }
             }
-            Error = null;
+            pollError = null;
         }
-        catch (Exception e) { Error = e.GetType().Name; }
+        catch (Exception e) { pollError = e.GetType().Name; }
     }
 }

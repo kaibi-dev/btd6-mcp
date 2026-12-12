@@ -37,7 +37,7 @@ async def main():
         if "--sandbox" not in sys.argv:
             return
         assert status["phase"] == "menu"
-        assert status.get("version") == "1.2.0"
+        assert status.get("version") == "1.3.0"
         assert (await run("lobby_state"))["screen"] == "main"
         logs = next(m for m in await run("maps") if m["id"] == "Logs")
         assert not logs["saved"] and logs["unlocked"]

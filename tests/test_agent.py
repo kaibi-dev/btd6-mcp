@@ -107,6 +107,15 @@ class AgentTests(unittest.TestCase):
 
     @patch("agent_mcp.time.sleep")
     @patch("agent_mcp.call")
+    def test_independent_cloud_receipt(self, call, _):
+        call.side_effect = [dict(probeId="abc", peers=[1]), dict(probeId="abc", gameRelay=False,
+                            cloudRelay={"connected": True}, nativeRoutes=[dict(player=1, verified=[], probeMs={"cloud": 38})])]
+        result = agent.chat_probe("room")
+        self.assertTrue(result["reachable"])
+        self.assertEqual(result["cloudConfirmed"], [1])
+
+    @patch("agent_mcp.time.sleep")
+    @patch("agent_mcp.call")
     def test_probe_counts_only_confirmed_players(self, call, _):
         call.side_effect = [dict(probeId="abc", peers=[1, 3]),
                             dict(probeId="abc", gameRelay=True, nativeRoutes=[dict(player=1, verified=["team"])]),

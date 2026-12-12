@@ -1,0 +1,10 @@
+{
+  "main_module": "worker.mjs",
+  "compatibility_date": "2026-12-12",
+  "bindings": [
+    {"type": "durable_object_namespace", "name": "ROOMS", "class_name": "Room"},
+    {"type": "ratelimit", "name": "JOINS", "namespace_id": "628617", "simple": {"limit": 48, "period": 60}}
+  ],
+  "migrations": {"new_tag": "v1", "steps": [{"new_sqlite_classes": ["Room"]}]},
+  "observability": {"enabled": true, "head_sampling_rate": 0.01, "traces": {"enabled": true}}
+}

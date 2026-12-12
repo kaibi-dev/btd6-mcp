@@ -25,7 +25,7 @@ internal sealed record ChatPacket(string nonce, int player, string text, string 
             var p = JsonSerializer.Deserialize<ChatPacket>(data);
             if (p == null || !Guid.TryParseExact(p.nonce, "N", out _) || p.room?.Length != 24 ||
                 p.player is < 1 or > 4 || p.to is < 1 or > 4 || p.player == p.to ||
-                p.route is not ("peer" or "team" or "helper") || p.relay is { Length: not 24 }) return null;
+                p.route is not ("peer" or "team" or "helper" or "cloud") || p.relay is { Length: not 24 }) return null;
             if (p.funds != null && p.kind != "cash") return null;
             return p.kind switch {
                 "cash" when p.funds is { amount: >= 1 and <= 100000000, round: >= 1 and <= 10000 } &&
@@ -100,6 +100,7 @@ internal sealed class NativeChat
     }
 
     public string[] Verified(int peer) => Routes.Where(r => verified.GetValueOrDefault(peer)?.Contains(r) == true).ToArray();
+    public bool CloudVerified(int peer) => verified.GetValueOrDefault(peer)?.Contains("cloud") == true;
     public Dictionary<string, long> ProbeTimes(int peer) =>
         replies.TryGetValue(peer, out var times) ? new(times) : new();
     public string Route(int peer, int attempt) => Verified(peer).Concat(Routes).Distinct().ElementAt(attempt - 1);

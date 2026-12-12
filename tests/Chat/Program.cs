@@ -209,3 +209,68 @@ disconnected.Apply(notice, false, 100);
 disconnected.Disconnect(1, Array.Empty<int>());
 Check(disconnected.Snapshot(200).Single().status == "disconnected", "Expire requests on peer departure");
 Console.WriteLine("Native routes, emotes, chat, timeline, terminal phases, round clocks, two-peer readiness and cash ledger passed.");
+using var local = new RelayCodec(room);
+using var remote = new RelayCodec(room);
+using var other = new RelayCodec(lobby);
+var frame = local.Seal(original);
+var tampered = frame.ToArray();
+tampered[^1] ^= 1;
+Check(local.Label == remote.Label && local.Label != other.Label && other.Open(frame) == null &&
+    remote.Open(tampered) == null && remote.Open(frame) == (original with { route = "cloud" }) &&
+    remote.Open(frame) == null, "Ciphertext integrity, room isolation, replay");
+
+if (args.Contains("--relay"))
+{
+    // Synthetic private room. Never read or transmit a real lobby code.
+    var testRoom = ChatPacket.Room("lobby", Guid.NewGuid().ToString("N"));
+    using var one = new CloudChat(testRoom);
+    using var two = new CloudChat(testRoom);
+    using var isolated = new CloudChat(ChatPacket.Room("match", testRoom));
+    void Until(Func<bool> test, string step)
+    {
+        if (!SpinWait.SpinUntil(test, 14000))
+            throw new Exception(step + JsonSerializer.Serialize(new[] { one.Status, two.Status, isolated.Status }));
+    }
+    Until(() => one.Connected && two.Connected && isolated.Connected, "Connect");
+    ChatPacket Transfer(CloudChat source, CloudChat dest, ChatPacket p)
+    {
+        source.Send(p);
+        ChatPacket? received = null;
+        Until(() => dest.Read(out received), p.kind);
+        Check(received == (p with {route = "cloud"}), "Relay " + p.kind);
+        return received!;
+    }
+    var sample = original with { room = testRoom, text = "Synthetic relay check" };
+    var messages = new Delivery();
+    messages.Start(sample, Environment.TickCount64);
+    var inbound = Transfer(two, one, sample);
+    Check(messages.Acknowledge(Transfer(one, two, ack with {room = testRoom, nonce = inbound.nonce})),
+        "Actual relay receipt");
+    var requests = new CashLedger();
+    Check(requests.Apply(Transfer(two, one, notice with {room = testRoom}), false, Environment.TickCount64)?.amount == 200,
+        "Actual relay notice");
+    var host = new Readiness();
+    var guest = new Readiness();
+    host.Sync(scope);
+    guest.Sync(scope);
+    host.Declare(true, Environment.TickCount64);
+    guest.Declare(true, Environment.TickCount64);
+    host.Poll(1, new[]{2}, testRoom, Environment.TickCount64, (p, _) => {
+        var ask = Transfer(one, two, p);
+        guest.Receive(ask, 2, Environment.TickCount64, response => {
+            var reply = Transfer(two, one, response);
+            host.Receive(reply, 1, Environment.TickCount64, _ => throw new Exception("Unexpected reply"));
+        });
+    });
+    Check(host.All(1, new[]{2}, Environment.TickCount64), "Actual relay readiness handshake");
+    var probe = new NativeChat();
+    probe.Begin(new[]{2}, Environment.TickCount64);
+    var ping = Transfer(one, two, new ChatPacket(probe.ProbeId!, 1, "", testRoom, 2, "probe"));
+    var echo = Transfer(two, one, ping with {player = 2, to = 1, kind = "pong"});
+    Check(probe.Confirm(echo, Environment.TickCount64) && probe.CloudVerified(2) &&
+        probe.ProbeTimes(2).ContainsKey("cloud") && probe.Verified(2).Length == 0, "Cloud probe is independent");
+    Thread.Sleep(300);
+    Check(isolated.Received == 0 && isolated.Rejected == 0 && one.Received == 4 && two.Received == 3,
+        "No loopback or cross-room traffic");
+    Console.WriteLine("Live encrypted relay, chat, ack, cash notice, readiness and third-client isolation passed.");
+}

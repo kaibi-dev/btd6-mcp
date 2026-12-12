@@ -22,7 +22,7 @@ namespace BloonsAgent;
 
 public sealed partial class Agent : BloonsTD6Mod
 {
-    internal const string ModVersion = "1.2.0";
+    internal const string ModVersion = "1.3.0";
     private readonly RoundState rounds = new();
     private PipeHost? host;
     private string match = "";

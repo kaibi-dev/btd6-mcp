@@ -26,6 +26,10 @@ public sealed partial class Agent
     private readonly ConcurrentQueue<ChatPacket> incoming = new();
     private readonly Queue<Line> transcript = new();
     private readonly SteamChat steam = new();
+    private CloudChat? cloud;
+    private string? cloudState;
+    private bool probeRetry;
+    private static readonly bool UseCloud = Environment.GetEnvironmentVariable("BLOONS_AGENT_RELAY") != "off";
     private readonly Dictionary<int, (ChatPacket hello, long next, int count)> handshakes = new();
     private Delivery delivery = new();
     private NativeChat native = new();
@@ -56,12 +60,14 @@ public sealed partial class Agent
 
     private void ClearChat()
     {
+        CloseCloud();
         foreach (var item in delivery.Queue) Log("cancelled", new { item.Packet.nonce, item.Packet.to });
         Log("closed", new { targeted, unreadableTarget, decoded, otherRecipient, wrongRoom, wrongPeer, malformed });
         board = "";
         boardError = null;
         delivery = new Delivery();
         native = new NativeChat();
+        probeRetry = false;
         readiness = new Readiness();
         ledger = new CashLedger();
         lastFunding = 0;
@@ -85,7 +91,7 @@ public sealed partial class Agent
             var game = I.coopGame.TryCast<Btd6CoopGameNetworked>();
             if (game == null || string.IsNullOrEmpty(game.LobbyID)) return null;
             int self = game.OwnPlayerNumber;
-            return new(match, ChatPacket.Room("match", game.LobbyID), self,
+            return new(match, ChatPacket.Room("match", game.LobbyID.Trim().ToUpperInvariant()), self,
                 game.AllPlayers.ToList().Where(p => p.PlayerNumber != self && !p.IsDisconnected)
                     .Select(p => (int)p.PlayerNumber).Distinct().ToArray(),
                 game.Connection?.Connection?.NKGI ?? Game.instance.GetNkGI());
@@ -95,20 +101,44 @@ public sealed partial class Agent
         var token = TokenFor(lobby);
         var c = CoopLobbyScreen.lobbyConnection;
         if (token == "" || string.IsNullOrEmpty(c.ID)) return null;
-        return new(token, ChatPacket.Room("lobby", c.ID), c.OwnPlayerNumber,
+        return new(token, ChatPacket.Room("lobby", c.ID.Trim().ToUpperInvariant()), c.OwnPlayerNumber,
             Enumerable.Range(1, 4).Where(n => n != c.OwnPlayerNumber && c.AllPlayers.ContainsKey((byte)n)).ToArray(),
             c.Connection?.NKGI ?? Game.instance.GetNkGI());
     }
 
+    private void CloseCloud()
+    {
+        if (cloud == null) return;
+        Log("cloud_closed", cloud.Status);
+        cloud.Dispose();
+        cloud = null;
+        cloudState = null;
+    }
+
+    private void SyncCloud(Room r)
+    {
+        if (!UseCloud || r.peers.Length == 0 || r.self is < 1 or > 4)
+        {
+            CloseCloud();
+            return;
+        }
+        cloud ??= new CloudChat(r.key);
+        var current = cloud.Connected ? "connected" : cloud.Error ?? "connecting";
+        if (current == cloudState) return;
+        cloudState = current;
+        Log("cloud_status", cloud.Status);
+    }
+
     private void EnsureBoard(Room r)
     {
-        if (board == r.token) return;
+        if (board == r.token) { SyncCloud(r); return; }
         if (board.Length > 0) ClearChat();
         board = r.token;
         Log("opened", new { version = ModVersion, stage = Ready ? "match" : "lobby", player = r.self, r.peers,
             map = Ready ? B.GetMapName() : InGameData.Editable.selectedMap,
             mode = Ready ? B.Model.gameMode : InGameData.Editable.selectedMode,
             difficulty = Ready ? B.GetDifficultyName() : InGameData.Editable.selectedDifficulty });
+        SyncCloud(r);
     }
 
     public override bool ActOnMessage(Message message)
@@ -135,7 +165,7 @@ public sealed partial class Agent
         var packet = bytes == null || bytes.Length > ChatPacket.MaxBytes ? null :
             shared ? NativeChat.Unwrap((byte[])bytes) : ChatPacket.Decode((byte[])bytes);
         if (packet == null && shared) return false;
-        if (packet != null && incoming.Count < 128)
+        if (packet != null && packet.route != "cloud" && incoming.Count < 128)
         {
             Interlocked.Increment(ref decoded);
             incoming.Enqueue(packet);
@@ -154,6 +184,16 @@ public sealed partial class Agent
         return line;
     }
 
+    private void SendAttempt(Room r, ChatPacket p, int n)
+    {
+        // Give the independent relay first chance. Retry on the native path
+        // for older mod versions. One nonce deduplicates all routes.
+        bool viaCloud = cloud != null && n != 2 && (cloud.Connected || n == 1 && cloud.Error == null);
+        if (viaCloud) Transmit(r, p with { route = "cloud" }, n, false);
+        else Transmit(r, p with { route = native.Route(p.to, n) }, n,
+            steam.Ready(p.to) && (n != 2 || cloud?.Connected == true));
+    }
+
     private void Transmit(Room r, ChatPacket p, int attempt, bool direct)
     {
         string route = direct ? "steam" : p.route;
@@ -162,6 +202,8 @@ public sealed partial class Agent
         {
             Require(r.peers.Contains(p.to), "Peer disconnected");
             if (direct) steam.Send(p);
+            else if (route == "cloud")
+                (cloud ?? throw new InvalidOperationException("Relay unavailable")).Send(p);
             else
             {
                 Require(r.net != null && r.net.IsConnected, "Game relay offline");
@@ -253,6 +295,7 @@ public sealed partial class Agent
             var r = CurrentRoom();
             if (r == null)
             {
+                CloseCloud();
                 if (board != "" && match == "" && CurrentMenu?.TryCast<CoopLobbyScreen>() == null)
                 {
                     ClearChat();
@@ -267,6 +310,8 @@ public sealed partial class Agent
             if (!Ready && CurrentMenu?.TryCast<CoopLobbyScreen>() is { } screen)
                 SyncLobby(screen, r);
             for (int i = 0; i < 16 && incoming.TryDequeue(out var packet); i++) Receive(r, packet, false);
+            for (int i = 0; i < 16 && cloud != null && cloud.Read(out var remote); i++)
+                Receive(r, remote!, false);
             foreach (int peer in steam.Paired.Except(r.peers).ToArray())
             {
                 steam.Unpair(peer);
@@ -295,6 +340,13 @@ public sealed partial class Agent
                     handshakes[peer] = (h.hello, now + 5000, h.count + 1);
                 }
             }
+            if (probeRetry && now - native.Started >= 2000)
+            {
+                probeRetry = false;
+                if (cloud?.Connected == true && now - native.Started < 5000)
+                    foreach (int peer in r.peers.Where(n => !native.ProbeTimes(n).ContainsKey("cloud")))
+                        Transmit(r, new(native.ProbeId!, r.self, "", r.key, peer, "probe", "cloud"), 2, false);
+            }
             TickDelivery(r, now);
             if (!Ready) PollReady(r, now);
         }
@@ -305,8 +357,7 @@ public sealed partial class Agent
         }
     }
 
-    private void TickDelivery(Room r, long now) => delivery.Tick(now, (p, n) =>
-        Transmit(r, p with { route = native.Route(p.to, n) }, n, steam.Ready(p.to) && n != 2), p => {
+    private void TickDelivery(Room r, long now) => delivery.Tick(now, (p, n) => SendAttempt(r, p, n), p => {
             if (ledger.Receipt(p.nonce, p.to, "unconfirmed") is { } request)
             {
                 CashEvent("cash_notice_receipt", request);
@@ -333,6 +384,8 @@ public sealed partial class Agent
             match = r.token, version = ModVersion, player = r.self, r.peers, gameRelay = r.net?.IsConnected == true,
             relayPeer = r.net?.PeerID, probeId = native.ProbeId, wrongRoom, wrongPeer, malformed,
             targeted, unreadableTarget, decoded, otherRecipient, settingsMismatches = readiness.Mismatches,
+            cloudEnabled = UseCloud, cloudRelay = cloud?.Status, steamSendErrors = steam.SendErrors,
+            cloudVerified = r.peers.Where(native.CloudVerified).ToArray(),
             nativeRoutes = r.peers.Select(player => new { player, verified = native.Verified(player),
                 probeMs = native.ProbeTimes(player), lastReceived = lastSeen.TryGetValue(player, out var seen) ?
                     new { seen.kind, seen.route, ageMs = Environment.TickCount64 - seen.at } : null }).ToArray(),
@@ -343,13 +396,19 @@ public sealed partial class Agent
         Require(Arg(j, "match") == r.token, "Stale match or lobby");
         if (op == "chat_probe")
         {
-            Require(r.peers.Length > 0 && r.net?.IsConnected == true, "No connected game peers");
+            Require(r.peers.Length > 0 && (cloud != null || r.net?.IsConnected == true), "No connected game peers");
             long started = Environment.TickCount64;
             Require(native.ProbeId == null || started - native.Started >= 6000, "Wait for the previous probe");
             native.Begin(r.peers, started);
+            probeRetry = cloud != null;
             foreach (var peer in r.peers)
-                foreach (var route in NativeChat.Routes)
-                    Transmit(r, new(native.ProbeId!, r.self, "", r.key, peer, "probe", route), 1, false);
+            {
+                if (cloud != null)
+                    Transmit(r, new(native.ProbeId!, r.self, "", r.key, peer, "probe", "cloud"), 1, false);
+                if (r.net?.IsConnected == true)
+                    foreach (var route in NativeChat.Routes)
+                        Transmit(r, new(native.ProbeId!, r.self, "", r.key, peer, "probe", route), 1, false);
+            }
             return new { match = r.token, probeId = native.ProbeId, r.peers };
         }
         if (op == "chat_pair")
@@ -370,7 +429,7 @@ public sealed partial class Agent
                 Transmit(r, hello, 1, true);
             }
             Log("pair", new { player, paired = steam.Paired.Contains(player) });
-            return new { paired = steam.Paired, connected = steam.Connected };
+            return new { paired = steam.Paired, connected = steam.Connected, steamError = steam.Error };
         }
 
         var text = Arg(j, "text").Trim();

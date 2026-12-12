@@ -88,8 +88,7 @@ public sealed partial class Agent
     }
 
     private void PollReady(Room r, long now) =>
-        readiness.Poll(r.self, r.peers, r.key, now, (p, n) =>
-            Transmit(r, p with { route = native.Route(p.to, n) }, n, steam.Ready(p.to) && n != 2));
+        readiness.Poll(r.self, r.peers, r.key, now, (p, n) => SendAttempt(r, p, n));
 
     private object ReadyStatus(Room r, long now) => new {
         allReady = readiness.All(r.self, r.peers, now), stable = readiness.Scope != "",

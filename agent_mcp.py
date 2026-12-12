@@ -407,13 +407,13 @@ def emote(match: str, id: str):
 
 @mcp.tool()
 def chat_status(include_steam_id: bool = False):
-    """Check private room, verified native routes, pending packets and errors. Game relay connectivity alone does not establish chat delivery."""
+    """Check private room, automatic encrypted relay and native routes. cloudVerified lists peers who replied. Check current reachability with chat_probe."""
     return call("chat_status", include_steam_id=include_steam_id)
 
 
 @mcp.tool()
 def chat_probe(match: str):
-    """Send text-free probes over the BTD6 game relay to private teammates running 1.1.1+. Use the local lobby token or match token. Wait up to six seconds for replies. No Steam pairing required."""
+    """Check teammates over the automatic encrypted relay and BTD6 game relay. Use the local lobby or match token. Wait up to six seconds for replies. No code entry or Steam pairing required."""
     probe = call("chat_probe", match=match)
     deadline = time.monotonic() + 6
     while True:
@@ -426,6 +426,8 @@ def chat_probe(match: str):
         if not missing or time.monotonic() >= deadline:
             return {"match": match, "reachable": not missing, "unconfirmed": missing,
                     "nativeRoutes": status["nativeRoutes"], "gameRelay": status["gameRelay"],
+                    "cloudRelay": status.get("cloudRelay"),
+                    "cloudConfirmed": [p for p in probe["peers"] if "cloud" in routes.get(p, {})],
                     "diagnostics": {k: status.get(k) for k in ("relayPeer", "wrongRoom", "wrongPeer", "malformed",
                                     "targeted", "unreadableTarget", "decoded", "otherRecipient", "settingsMismatches", "boardError")}}
 
