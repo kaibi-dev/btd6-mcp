@@ -88,7 +88,7 @@ public sealed partial class Agent
             case "sell":
             {
                 var t = Own(j);
-                Require(!t.IsSellingBlocked, "Selling disabled");
+                Require(B.Model.gameMode != "Clicks" && !t.IsSellingBlocked && !t.Def.blockSelling, "Selling disabled");
                 B.SellTower(p, t.Id);
                 break;
             }
@@ -99,24 +99,12 @@ public sealed partial class Agent
                 B.SetNextTowerTargetType(p, t.Id, j.TryGetProperty("previous", out var back) && back.GetBoolean());
                 break;
             }
-            case "aim":
-            {
-                var t = Own(j);
-                var point = Point(j);
-                Require(t.TargetType.isActionable, "Current target type does not accept a point");
-                B.ApplyTargetTypeData(p, t.Id, t.TargetType, new Il2CppAssets.Scripts.Simulation.SMath.Vector2(point.x, point.y));
-                break;
-            }
+            case "aim": Aim(j); break;
+            case "ability": Activate(j); break;
+            case "gizmo": ClickMapObject(j); break;
+            case "item": BuyItem(j); break;
+            case "spell": CastSpell(j); break;
             case "cursor": B.SetCursor(p, Point(j), true, false); break;
-            case "ability":
-            {
-                uint id = j.GetProperty("id").GetUInt32();
-                var a = B.GetAllAbilities(p, false).ToList().FirstOrDefault(x => x.ability.Id.Raw == id)
-                    ?? throw new ArgumentException("Unknown ability");
-                Require(a.IsEnabled && a.IsReady && !a.IsPassive, "Ability unavailable");
-                a.Activate(p);
-                break;
-            }
             case "collect":
                 if (j.TryGetProperty("id", out _))
                 {

@@ -8,6 +8,8 @@
     <Loader>$(GameDir)\MelonLoader</Loader>
     <AssemblyName>BloonsAgent</AssemblyName>
     <DebugType>embedded</DebugType>
+    <EnableSourceLink>false</EnableSourceLink>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <PathMap>$(MSBuildProjectDirectory)=/_/mod</PathMap>
   </PropertyGroup>
   <ItemGroup>

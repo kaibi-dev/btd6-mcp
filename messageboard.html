@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Bloons Agent · Messageboards</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0d161c;color:#eaf2f4;font:16px/1.5 system-ui,sans-serif}main{max-width:1024px;margin:auto;padding:5vh 4vw}
+header,nav,article{display:flex;gap:14px;align-items:center}header{justify-content:space-between;flex-wrap:wrap}
+h1{font-size:clamp(25px,4vw,40px);letter-spacing:-.04em;margin:0}small,.stamp,footer{font-size:13px;color:#a7bfc9}
+b,summary{color:#75e0c2}nav{margin:28px 0;flex-wrap:wrap}input,select{accent-color:#75e0c2;background:#152731;color:inherit;font:inherit;border:1px solid #365463;border-radius:8px;padding:10px;max-width:100%}
+input[type=search]{flex:1;min-width:140px}#summary{padding:10px 0}article{border-top:1px solid #30444e;padding:19px 0;align-items:flex-start}
+.stamp{width:105px;flex:none;font-variant-numeric:tabular-nums}section{min-width:0;flex:1}section p{margin:5px 0;overflow-wrap:anywhere;white-space:pre-wrap}
+.outgoing b,.imported b{color:#ffc880}.trace{font:13px/1.6 ui-monospace,monospace;color:#b6ccd5}footer{padding-top:32px}
+</style>
+<main>
+<header><h1>Agent messageboards</h1><small>Bloons Agent &nbsp; / &nbsp; Local archive</small></header>
+<nav><select id="rooms" aria-label="Session"></select><input type="search" id="filter" placeholder="Search this session" aria-label="Search"><label><input id="trace" type="checkbox"> Delivery trace</label></nav>
+<div id="summary" role="status"></div><div id="feed"></div>
+<footer>Private snapshot on this computer. Run python boards.py to refresh, then reload this page. Imported times reflect capture time.</footer>
+</main>
+<script>
+const boards=/*ARCHIVE*/[], $=id=>document.getElementById(id);
+const fmt=(at,full=false)=>at?(full?new Date(at).toLocaleString():new Date(at).toLocaleTimeString()):"";
+function add(parent,tag,text,cls=""){const el=document.createElement(tag);el.className=cls;el.textContent=text;parent.append(el);return el}
+for(const [i,b] of boards.entries()) add($("rooms"),"option",fmt(b.opened,true)+" · "+(b.map||b.stage)).value=i;
+function draw(){
+ const b=boards[$("rooms").value], feed=$("feed");feed.replaceChildren();
+ if(!b){$("summary").textContent="No co-op messages recorded yet.";return}
+ const query=$("filter").value.toLowerCase();
+ for(const row of b.entries){
+  const k=row.kind, d=row.data||row, talk=["outgoing","incoming","imported","emote","emote_submitted"].includes(k);
+  if(!talk&&!$("trace").checked||!JSON.stringify(row).toLowerCase().includes(query))continue;
+  const line=add(feed,"article","",talk?k:"trace");
+  const stamp=add(line,"div",fmt(row.at),"stamp");if(row.round)add(stamp,"div","Round "+row.round);
+  const body=add(line,"section","");
+  if(!talk){add(body,"b",k);add(body,"p",JSON.stringify(row.data||row));continue}
+  const local=row.local||k==="outgoing"||k==="emote_submitted";
+  add(body,"b",(local?"You · ":"")+"P"+d.player+(k.startsWith("emote")?" · Emote":""));
+  add(body,"p",d.text||d.id);
+  if(k==="imported")add(body,"small","Imported · delivery unknown");
+  if(k==="outgoing")add(body,"small",(d.recipients||[]).map(p=>"P"+p+" "+(row.receipts?.[p]||"pending")).join(" · "));
+  if($("trace").checked)add(body,"p",JSON.stringify(row),"trace");
+ }
+ $("summary").textContent=[b.difficulty,b.mode==="Clicks"?"CHIMPS":b.mode,b.board,feed.children.length+" results"].filter(Boolean).join("   /   ");
+}
+for(const id of ["rooms","filter","trace"])$(id).oninput=draw;draw();
+</script>
+</html>

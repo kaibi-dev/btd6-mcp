@@ -17,7 +17,7 @@ async def main():
         await client.initialize()
         tools = await client.list_tools()
         print(len(tools.tools), "tools")
-        assert len(tools.tools) >= 28
+        assert len(tools.tools) >= 50
 
         async def run(name, expect_error=False, **args):
             response = await client.call_tool(name, args)
@@ -28,11 +28,17 @@ async def main():
             values = [json.loads(x.text) for x in response.content]
             return values[0] if len(values) == 1 else values
 
+        if "--offline" in sys.argv:
+            await run("messageboards")
+            print("Stdio discovery and offline archive query passed")
+            return
         status = await run("state", compact=True)
         print(status)
         if "--sandbox" not in sys.argv:
             return
         assert status["phase"] == "menu"
+        assert status.get("version") == "1.1.0"
+        assert (await run("lobby_state"))["screen"] == "main"
         logs = next(m for m in await run("maps") if m["id"] == "Logs")
         assert not logs["saved"] and logs["unlocked"]
         await run("new_game", map="Logs", difficulty="Easy", mode="Sandbox")
@@ -46,6 +52,9 @@ async def main():
         match = status["match"]
         assert status["endRound"] == 40
         assert (await run("map_geometry", areas=True))["paths"]
+        assert (await run("micro_status"))["status"] == "idle"
+        future = await run("micro", match=match, steps=[{"op": "start", "round": 10}])
+        assert (await run("micro_cancel", match=match, id=future["id"]))["status"] == "cancelled"
         assert (await run("rounds", count=1))["groups"]
         assert any(t["tower"] == "DartMonkey" for t in await run("shop"))
         point = {"x": -90, "y": -45}
@@ -68,6 +77,7 @@ async def main():
         await run("game_action", match=match, action="start")
         await asyncio.sleep(.5)
         assert (await run("bloons"))["total"] > 0
+        assert (await run("threats"))["lanes"]
         await run("projectiles")
         await run("set_option", match=match, option="pause", enabled=True)
         assert (await run("state", compact=True))["paused"]

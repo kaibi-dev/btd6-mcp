@@ -27,7 +27,7 @@ public sealed partial class Agent
             }
         }
         return new {
-            inMatch = true, match, seq, phase, menu = Menu, popup = Popup,
+            version = ModVersion, inMatch = true, match, seq, phase, menu = Menu, popup = Popup,
             map = B.GetMapName(), difficulty = B.GetDifficultyName(), mode = B.Model.gameMode,
             round = B.GetCurrentRound() + 1, endRound = B.GetEndRound() + 1, active = Active(),
             paused = I.ClockStopped(), pausedHere, fast = Clock.FastForwardActive,
@@ -39,12 +39,9 @@ public sealed partial class Agent
                 cash = B.IsCashManagerSetupForPlayer(x.PlayerNumber) ? B.GetCash(x.PlayerNumber) : (double?)null
             }).ToArray() : null,
             towers = compact ? null : Towers().Select(TowerInfo).ToArray(),
-            abilities = compact ? null : B.GetAllAbilities(p, false).ToList().Select(a => new {
-                id = a.ability.Id.Raw, tower = a.TowerId.Raw, name = a.model.displayName, ready = a.IsReady,
-                a.model.addedViaUpgrade, a.model.canActivateBetweenRounds,
-                enabled = a.IsEnabled, active = a.IsActive, passive = a.IsPassive,
-                remaining = a.CooldownRemaining, cooldown = a.CooldownTotal, charges = a.CurrentAdditionalCharges
-            }).ToArray(),
+            abilities = compact ? null : B.GetAllAbilities(p, false).ToList().Select(a => DescribeAbility(a, false)).ToArray(),
+            micro = plan?.State, tick = B.Simulation.time.elapsed, frame = B.Simulation.roundTime.elapsed,
+            chimps = B.Model.gameMode == "Clicks", startRound = B.Model.startRound + 1,
             bloons = compact ? null : summary, chatSeq
         };
     }
@@ -59,7 +56,8 @@ public sealed partial class Agent
             targets = d.targetTypes?.Select(x => x.id).ToArray(),
             t.worth, t.sellFor, t.damageDealt, t.pops, t.cashEarned,
             bank = d.BaseId == "BananaFarm" ? t.GetBankAmount() : 0,
-            canSell = !t.IsSellingBlocked && t.IsSelectable, stunned = t.IsStunned,
+            camo = t.tower.CanTargetCamo(), d.ignoreBlockers, d.isGlobalRange, canAim = t.TargetType?.isActionable,
+            canSell = B.Model.gameMode != "Clicks" && !t.IsSellingBlocked && !d.blockSelling && t.IsSelectable, stunned = t.IsStunned,
             hero = h == null ? null : new { h.level, h.maxLevel, h.relativeXp, h.relativeXpForNextLevel, h.costToLevelUp },
             upgrades = Offers(t).ToArray()
         };
@@ -135,17 +133,28 @@ public sealed partial class Agent
         return new { offset, total = live.Count, items };
     }
 
-    private static object Bloons(JsonElement j)
+    private static object Bloons(JsonElement j, bool threats)
     {
         int offset = Int(j, "offset", 0, 0, 1000000);
         int limit = Int(j, "limit", 100, 1, 500);
         var live = I.GetBloons();
-        var items = live.Skip(offset).Take(limit).Select(b => {
+        var items = live.Skip(offset).Take(threats ? live.Count : limit).Select(b => {
             var m = b.bloonModel;
             var v = b.Position.data;
             return new { id = b.Id.Raw, m.name, hp = b.Health, v.x, v.y, distance = b.DistanceTraveled,
-                pathLength = b.path?.Length, m.isCamo, m.isGrow, m.isFortified, m.isMoab, m.isBoss };
+                path = b.path?.def?.pathId, pathLength = b.path?.Length, leakDamage = b.GetModifiedTotalLeakDamage(), m.speed, m.isCamo, m.isGrow, m.isFortified, m.isMoab, m.isBoss };
         }).ToArray();
+        if (threats)
+        {
+            limit = Int(j, "limit", 12, 1, 50);
+            return new { tick = B.Simulation.time.elapsed, total = live.Count,
+                lanes = items.GroupBy(b => b.path).Select(group => new {
+                    path = group.Key, count = group.Count(), hp = group.Sum(x => (double)x.hp),
+                    leakDamage = group.Sum(x => (double)x.leakDamage),
+                    camo = group.Count(x => x.isCamo), moabs = group.Count(x => x.isMoab),
+                    leaders = group.OrderBy(x => (x.pathLength ?? float.MaxValue) - x.distance).Take(limit).ToArray()
+                }).ToArray() };
+        }
         return new { offset, total = live.Count, items };
     }
 
@@ -163,9 +172,14 @@ public sealed partial class Agent
     {
         int stride = Int(j, "stride", 1, 1, 100);
         var map = B.Model.map;
-        var paths = map.paths.Select(path => new { path.name,
+        var live = B.Simulation.Map;
+        var paths = live.pathManager.paths.ToList().Select(lane => {
+            var path = lane.def;
+            return new { path.name, path.pathId, lane.isActive, lane.isHidden, length = lane.Length,
+            lane.hasBloons, lane.hasMoabs, lane.onlyHasCamo,
+            spawn = new[] { path.spawnPoint.x, path.spawnPoint.y }, leak = new[] { path.leakPoint.x, path.leakPoint.y },
             points = path.points.Where((_, i) => i % stride == 0 || i == path.points.Length - 1)
-                .Select(pt => new [] {pt.point.x, pt.point.y}).ToArray() }).ToArray();
+                .Select(pt => new [] {pt.point.x, pt.point.y}).ToArray() }; }).ToArray();
         var areas = j.TryGetProperty("areas", out var a) && a.GetBoolean() ?
             map.areas.Select(area => new { area.name, type = area.type.ToString(), area.isBlocker, area.isDisabled,
                 points = area.polygon?.points.Select(pt => new [] {pt.x, pt.y}).ToArray(),
@@ -175,6 +189,21 @@ public sealed partial class Agent
             id = r.Id.Raw, r.removeableModel.name, price = r.GetCost(B.Simulation),
             x = r.removeableModel.position.x, y = r.removeableModel.position.y
         }).ToArray();
-        return new { map = B.GetMapName(), paths, areas, obstacles };
+        var gizmos = live.gizmos?.ToList().Where(g => g?.gizmoModel != null).Select(g => new {
+            id = g.Id.Raw, g.gizmoModel.name, g.gizmoModel.areaName, canUse = g.IsInteractable(), price = g.GetActivateCost(),
+            x = g.gizmoModel.position.x, y = g.gizmoModel.position.y
+        }).ToArray();
+        var blockers = map.blockers?.Where(b => b != null && !b.isDisabled).Select(b => new {
+            x = b.circle.position.x, y = b.circle.position.y, b.circle.radius
+        }).ToArray();
+        var coop = I.IsCoop ? live.GetSelectedCoopLayoutModel() : null;
+        var zones = coop?.areaModels?.Select(zone => new {
+            zone.areaIndex, x = zone.marker.x, y = zone.marker.y,
+            points = zone.polygon?.points.Select(pt => new[] {pt.x, pt.y}).ToArray(),
+            holes = zone.holes?.Select(h => h.points.Select(pt => new[] {pt.x, pt.y}).ToArray()).ToArray()
+        }).ToArray();
+        var validZones = I.IsCoop ? B.Simulation.GetInputManager(PlayerId)?.validCoopAreas?.ToArray() : null;
+        var restrictions = B.Model.towerTierRestrictions?.Select(t => new { t.towerBaseId, t.path, t.tier, t.maxCountModifier }).ToArray();
+        return new { map = B.GetMapName(), paths, areas, obstacles, gizmos, blockers, zones, validZones, restrictions };
     }
 }

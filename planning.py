@@ -5,51 +5,71 @@ import time
 from bridge import call, GameError
 
 
-def samples(paths):
-    """Approximately uniform arc-length samples keep long straight segments competitive."""
-    for path in paths:
-        points = path["points"]
-        for (ax, ay), (bx, by) in zip(points, points[1:]):
-            length = math.hypot(bx - ax, by - ay)
-            if length == 0:
-                continue
-            count = math.ceil(length / 4)
-            for i in range(count):
-                t = (i + .5) / count
-                yield ax + (bx - ax) * t, ay + (by - ay) * t, length / count
+def segments(points):
+    for (ax, ay), (bx, by) in zip(points, points[1:]):
+        length = math.hypot(bx - ax, by - ay)
+        if length:
+            yield ax, ay, (bx - ax) / length, (by - ay) / length, length
 
 
-def rank_sites(points, paths, radius, limit):
-    track = list(samples(paths))
+def coverage(track, x, y, radius):
+    """Intersect each straight track segment with the tower's range circle."""
+    total = 0
+    for ax, ay, ux, uy, length in track:
+        dx, dy = x - ax, y - ay
+        distance = abs(dx * uy - dy * ux)
+        if distance >= radius:
+            continue
+        center = dx * ux + dy * uy
+        half = math.sqrt(radius**2 - distance**2)
+        total += max(0, min(length, center + half) - max(0, center - half))
+    return round(total, 2)
+
+
+def rank_sites(points, paths, radius, limit, spacing=18):
+    tracks = {}
+    for i, path in enumerate(paths):
+        tracks.setdefault(str(path.get("pathId", i)), []).extend(segments(path["points"]))
     options = []
     for point in points:
         if not point["valid"]:
             continue
         x, y = point["x"], point["y"]
-        length = sum(ds for a, b, ds in track if (a-x)**2 + (b-y)**2 <= radius**2)
-        options.append(dict(x=x, y=y, track_in_range=round(length, 1)))
+        lengths = {lane: coverage(track, x, y, radius) for lane, track in tracks.items()}
+        options.append(dict(x=x, y=y, track_in_range=round(sum(lengths.values()), 2), lanes=lengths))
     best = []
     for point in sorted(options, key=lambda a: -a["track_in_range"]):
-        if all(math.hypot(p["x"]-point["x"], p["y"]-point["y"]) >= 18 for p in best):
+        if all(math.hypot(p["x"]-point["x"], p["y"]-point["y"]) >= spacing for p in best):
             best.append(point)
         if len(best) >= limit:
             break
     return best
 
 
-def find_sites(match, tower, limit, step):
-    if not 1 <= limit <= 20 or not 8 <= step <= 32:
-        raise GameError("Limit must be 1–20 and step must be 8–32.")
+def find_sites(match, tower, limit, step, near=None, path=None):
+    if not 1 <= limit <= 20 or not (.25 <= step <= 8 if near else 8 <= step <= 32):
+        raise GameError("Limit 1–20. Step 8–32 globally or 0.25–8 near a point.")
     item = next((t for t in call("shop", match=match) if t["tower"] == tower), None)
     if item is None:
         raise GameError("Tower absent from shop")
     paths = call("map", match=match, stride=1)["paths"]
-    grid = [dict(x=x, y=y) for x in range(-144, 145, step) for y in range(-96, 97, step)]
+    if path is not None:
+        paths = [p for p in paths if str(p.get("pathId")) == path]
+        if not paths:
+            raise GameError("Unknown path ID")
+    if near:
+        grid = [dict(x=near["x"]+i*step, y=near["y"]+j*step)
+                for i in range(-10, 11) for j in range(-10, 11)]
+        grid = [p for p in grid if abs(p["x"]) <= 220 and abs(p["y"]) <= 160]
+        grid.sort(key=lambda p: math.hypot(p["x"]-near["x"], p["y"]-near["y"]))
+    else:
+        grid = [dict(x=i*step, y=j*step) for i in range(-int(144/step), int(144/step)+1)
+                for j in range(-int(96/step), int(96/step)+1)]
     legal = []
     for i in range(0, len(grid), 128):
         batch = call("placements", match=match, tower=tower, points=grid[i:i+128])
         legal.extend(batch["points"])
-    return {"tower": item, "sites": rank_sites(legal, paths, item["range"], limit)}
+    return {"tower": item, "sites": rank_sites(legal, paths, item["range"], limit, step if near else 18)}
 
 
 def play(match, through, seconds, cash_goal, stop_on_leak):

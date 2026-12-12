@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../mod/ChatPacket.cs" Link="ChatPacket.cs" />
+    <Compile Include="../../mod/Timeline.cs" Link="Timeline.cs" />
   </ItemGroup>
 </Project>

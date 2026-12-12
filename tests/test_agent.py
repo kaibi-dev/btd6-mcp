@@ -1,0 +1,125 @@
+import asyncio
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import agent_mcp as agent
+import boards
+from bridge import GameError
+import planning
+
+
+class BoardTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        replace = patch.object(boards, "ROOT", self.root)
+        replace.start()
+        self.addCleanup(replace.stop)
+        self.board = "a123456789bc"
+        entries = [
+            {"kind": "opened", "data": {"map": "Logs", "stage": "match"}},
+            {"kind": "outgoing", "data": {"nonce": "q", "player": 1, "text": "Camo", "recipients": [2, 3]}},
+            {"kind": "transmit", "data": {"nonce": "q", "to": 2, "route": "game"}},
+            {"kind": "incoming", "data": {"player": 2, "text": "</script><img src=x>"}},
+            {"kind": "delivered", "data": {"nonce": "q", "player": 2}},
+            {"kind": "unconfirmed", "data": {"nonce": "q", "to": 3}},
+            {"kind": "emote", "data": {"player": 3, "id": "ok"}},
+        ]
+        (self.root / (self.board + ".jsonl")).write_text(
+            "".join(json.dumps(row) + "\n" for row in entries) + "{", encoding="utf-8")
+
+    def test_trace_cursor_and_partial_record(self):
+        self.assertEqual(boards.list_boards()[0]["messages"], 3)
+        page = boards.read(self.board, limit=1)
+        self.assertTrue(page["more"])
+        self.assertEqual(page["entries"][0]["receipts"], {"2": "delivered", "3": "unconfirmed"})
+        self.assertEqual(len(boards.read(self.board, after=page["after"])["entries"]), 2)
+        self.assertEqual(boards.read(self.board, traces=True)["entries"][-1]["kind"], "incomplete_row")
+        self.assertEqual(boards.read(self.board, search="CAMO")["entries"][0]["row"], 2)
+
+    def test_export_and_path_guard(self):
+        with self.assertRaises(ValueError):
+            boards.read("../" + self.board)
+        html = Path(boards.export()).read_text(encoding="utf-8")
+        self.assertNotIn("</script><img", html)
+        self.assertIn("\\u003c/script", html)
+        self.assertIn("unconfirmed", html)
+        self.assertNotIn("/*ARCHIVE*/[]", html)
+
+
+class AgentTests(unittest.TestCase):
+    def test_discovery(self):
+        tools = {t.name: t for t in asyncio.run(agent.mcp.list_tools())}
+        self.assertTrue({"heroes", "abilities", "lobby_connect", "lobby_action", "micro", "chat_pair",
+                         "emotes", "chat_status", "read_messageboard", "export_messageboard"} <= tools.keys())
+        self.assertIn("steps", tools["micro"].inputSchema["required"])
+        self.assertEqual(len(tools), 50)
+
+    @patch("agent_mcp.time.sleep")
+    @patch("agent_mcp.call")
+    def test_join_without_duplicate_clicks(self, call, _):
+        call.side_effect = [dict(screen="main"), {}, dict(screen="main"),
+                            dict(screen="social", busy=True), dict(screen="social"), {},
+                            dict(screen="join"), {}, dict(screen="lobby", lobby="a")]
+        self.assertEqual(agent.lobby_connect("abc123")["submitted"], ["open", "open_join", "join"])
+        self.assertEqual(call.call_args_list[-2].kwargs["value"], "abc123")
+
+    @patch("agent_mcp.call")
+    def test_blocked_by_popup(self, call):
+        call.return_value = dict(screen="main", popup=True)
+        self.assertFalse(agent.lobby_connect()["submitted"])
+        self.assertEqual(call.call_count, 1)
+
+    @patch("agent_mcp.time.sleep")
+    @patch("agent_mcp.call")
+    def test_fallback_only_after_unconfirmed(self, call, _):
+        def receipt(status):
+            return {"messages": [dict(message=dict(nonce="x"), local=True, status=status,
+                                      confirmed=[], unconfirmed=[2] if status == "unconfirmed" else [])]}
+        for status in ("delivered", "unconfirmed", "stale"):
+            call.reset_mock()
+            call.side_effect = [{"emotes": [{"id": "ok"}]}, dict(nonce="x", chatSeq=5),
+                                receipt("pending"), GameError("stale match") if status == "stale" else receipt(status),
+                                dict(submitted="emote")]
+            result = agent.chat_send("abc", "camo", fallback_emote="ok")
+            self.assertEqual("fallback" in result, status == "unconfirmed")
+            self.assertEqual(sum(c.args == ("emote",) for c in call.call_args_list), int(status == "unconfirmed"))
+            self.assertEqual(call.call_args_list[2].kwargs, {"after": 4, "match": "abc"})
+
+    @patch("agent_mcp.call")
+    def test_micro_wire(self, call):
+        step = agent.MicroStep(op="ability", id=7, round=98, frame=52, target=3)
+        agent.micro("abc", [step])
+        call.assert_called_once_with("micro", match="abc", steps=[
+            dict(op="ability", id=7, round=98, frame=52, target=3)])
+        for bad in ({"op": "home"}, {"op": "start", "typo": 1}, {"op": "start", "delay": -1}):
+            with self.assertRaises(ValueError):
+                agent.MicroStep(**bad)
+
+    @patch("agent_mcp.time.sleep")
+    @patch("agent_mcp.call")
+    def test_priority(self, call, _):
+        stats = dict(targets=["First", "Last", "Close", "Strong"])
+        call.side_effect = [dict(stats=dict(stats, target="First")), {}, dict(stats=dict(stats, target="Strong"))]
+        self.assertEqual(agent.priority("abc", 1, "Strong")["changes"], 1)
+        self.assertTrue(call.call_args_list[1].kwargs["previous"])
+
+    @patch("planning.call")
+    def test_precision_grid(self, call):
+        def fake(op, **kw):
+            self.assertEqual(kw["match"], "abc")
+            if op == "shop":
+                return [dict(tower="Test", range=4)]
+            if op == "map":
+                return {"paths": [dict(points=[[-10, i], [10, i]], pathId=i) for i in [0, 20]]}
+            self.assertLessEqual(len(kw["points"]), 128)
+            return {"points": [dict(p, valid=True) for p in kw["points"]]}
+        call.side_effect = fake
+        sites = planning.find_sites("abc", "Test", 4, .25, dict(x=1.5, y=20), "20")["sites"]
+        self.assertEqual(len(sites), 4)
+        self.assertEqual(list(sites[0]["lanes"]), ["20"])
+        self.assertEqual(sites[0]["x"], 1.5)

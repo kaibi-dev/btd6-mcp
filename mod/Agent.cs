@@ -15,13 +15,14 @@ using Il2CppAssets.Scripts.Unity.Scenes;
 using Il2CppAssets.Scripts.Unity.UI_New;
 using MelonLoader;
 
-[assembly: MelonInfo(typeof(BloonsAgent.Agent), "Bloons Agent", "1.0.0", "BloonsAgent")]
+[assembly: MelonInfo(typeof(BloonsAgent.Agent), "Bloons Agent", BloonsAgent.Agent.ModVersion, "BloonsAgent")]
 [assembly: MelonGame("Ninja Kiwi", "BloonsTD6")]
 
 namespace BloonsAgent;
 
 public sealed partial class Agent : BloonsTD6Mod
 {
+    internal const string ModVersion = "1.1.0";
     private PipeHost? host;
     private string match = "";
     private string phase = "loading";
@@ -52,6 +53,8 @@ public sealed partial class Agent : BloonsTD6Mod
     }
     private void Reset(string next)
     {
+        plan = null;
+        lobbyPointer = IntPtr.Zero;
         match = next == "playing" ? Guid.NewGuid().ToString("N")[..12] : "";
         phase = next;
         pausedHere = false;
@@ -61,13 +64,15 @@ public sealed partial class Agent : BloonsTD6Mod
 
     public override void OnInitialize()
     {
+        activeAgent = this;
         host = new PipeHost();
         LoggerInstance.Msg("Local pipe BloonsAgent.v1 ready");
     }
-    public override void OnDeinitializeMelon() => host?.Dispose();
+    public override void OnDeinitializeMelon() { activeAgent = null; ClearChat(); host?.Dispose(); }
     public override void OnUpdate()
     {
         DrainChat();
+        RunMicro();
         host?.Pump(j => {
             try { return Dispatch(j); }
             catch (Exception e) when (e is not (ArgumentException or InvalidOperationException))
@@ -95,6 +100,9 @@ public sealed partial class Agent : BloonsTD6Mod
     private object Dispatch(JsonElement j)
     {
         var op = Arg(j, "op");
+        if (op == "heroes") return HeroMenu(j);
+        if (op is "lobby_state" or "lobby_action") return Lobby(j, op == "lobby_state");
+        if (op is "chat_read" or "chat_send" or "chat_pair" or "chat_status") return Chat(op, j);
         if (op == "events")
         {
             long after = j.TryGetProperty("after", out var cursor) ? cursor.GetInt64() : 0;
@@ -102,7 +110,7 @@ public sealed partial class Agent : BloonsTD6Mod
                 events = history.Skip((int)Math.Clamp(after - seq + history.Count, 0, history.Count)).ToArray() };
         }
         if (op == "state" && (!Ready || match.Length == 0))
-            return new { phase, menu = Menu, popup = Popup, seq, inMatch = false, title = UnityEngine.Object.FindObjectOfType<TitleScreen>() != null };
+            return new { version = ModVersion, phase, menu = Menu, popup = Popup, seq, inMatch = false, title = UnityEngine.Object.FindObjectOfType<TitleScreen>() != null };
         if (op == "title")
         {
             var title = UnityEngine.Object.FindObjectOfType<TitleScreen>();
@@ -119,19 +127,23 @@ public sealed partial class Agent : BloonsTD6Mod
             case "shop": return Shop();
             case "map": return MapData(j);
             case "rounds": return Rounds(j);
-            case "bloons": return Bloons(j);
+            case "bloons": case "threats": return Bloons(j, op == "threats");
             case "projectiles": return Projectiles(j);
             case "tower_detail": return TowerDetail(j);
             case "placements": return Placements(j);
-            case "chat_read": return ReadChat(j);
+            case "micro_status": return MicroStatus();
+            case "abilities": return B.GetAllAbilities(PlayerId, false).ToList().Select(a => DescribeAbility(a, true)).ToArray();
+            case "hero": return HeroInfo();
+            case "emotes": return Emotes(j, false);
         }
         Require(Arg(j, "match") == match, "Missing or stale match");
         Require(!Game.instance.IsInPublicCoop(), "Public co-op controls disabled");
-        if (op == "chat_send") return SendChat(j);
+        if (op == "emote") return Emotes(j, true);
         if (op is "restart" or "home" or "freeplay")
         {
             Require(!I.IsCoop, "Solo only");
             if (op == "freeplay") Require(phase == "victory", "Victory required");
+            if (plan?.Running == true) plan.Stop("transition");
             if (pausedHere) { I.ResumeClock(); pausedHere = false; }
             if (op == "home") I.QuitToMainMenu();
             if (op == "restart") B.Restart();
@@ -139,18 +151,18 @@ public sealed partial class Agent : BloonsTD6Mod
             return new { submitted = op };
         }
         Require(phase == "playing" && !B.Simulation.GameOver, "Match ended");
+        if (op is "micro" or "micro_cancel") return Micro(op, j);
         return Act(op, j);
     }
 
     private object MenuAction(string op, JsonElement j)
     {
-        Require(!Ready && phase == "menu" && (Menu is "MainMenu" or "MainMenuUi"), "Return to the main menu first");
+        Require(!Ready && (op == "maps" || phase == "menu" && (Menu is "MainMenu" or "MainMenuUi")), "Return to the main menu first");
         var player = Game.Player;
         var maps = GameData.Instance.mapSet.StandardMaps.ToList();
         var choices = new List<object>();
         foreach (var map in maps)
         {
-            if (map.id == "Tutorial") continue;
             bool unlocked = player.IsMapUnlocked(map.id);
             bool saved = player.Data.HasSavedMap(map.id);
             if (op == "maps")
@@ -176,7 +188,7 @@ public sealed partial class Agent : BloonsTD6Mod
             }
             var difficulty = Arg(j, "difficulty");
             Require(difficulty is "Easy" or "Medium" or "Hard", "Invalid difficulty");
-            string mode = j.TryGetProperty("mode", out var m) ? m.GetString()! : difficulty;
+            string mode = j.TryGetProperty("mode", out var m) ? Mode(m.GetString()!) : difficulty;
             Require(mode == difficulty || mode == "Sandbox" || difficulty switch {
                 "Easy" => mode is "PrimaryOnly" or "Deflation",
                 "Medium" => mode is "MilitaryOnly" or "Reverse" or "Apopalypse",

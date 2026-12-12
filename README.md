@@ -1,6 +1,6 @@
 # btd6-mcp
 
-A Windows MelonLoader mod for Bloons TD 6 and a local MCP server with 28 tools. It reads the current simulation and submits gameplay actions through the game's bridge. The Python CLI can also issue individual commands without starting MCP.
+A Windows MelonLoader mod for Bloons TD 6 and a local MCP server with 50 tools. It reads the current simulation and submits gameplay actions through the game's bridge. The Python CLI can also issue individual commands without starting MCP.
 
 [Download Bloons Agent for Windows](https://github.com/kaibi-dev/btd6-mcp/releases/latest) · [Installation](#installation) · [Agent playbook](#agent-playbook) · [Private co-op](#private-co-op)
 
@@ -34,19 +34,67 @@ Use the base Python executable for the server. It loads the MCP SDK from the pro
 7. Set `set_option` for fast-forward (speed), solo pause or auto_start. Resume before buying. Use `game_action` for start, collect all banks, restart, home or freeplay. `play_until` starts solo rounds through an inclusive goal with auto-start off. It stops issuing starts on timeout, pause, target cash or net life/shield loss. An ongoing round keeps running. `wait_for` only observes.
 8. Inspect `bloons` and `projectiles` while a round runs. These are live pages of up to 500 entries each. For a stable view pause solo play first. Use `ability` with the ability ID from state. Use `remove_obstacle` with an active obstacle ID. `events` retains 256 entries across matches in the current game process. Refresh state on a gap and filter by match.
 
+### CHIMPS and ability timing
+
+Use `heroes(action="open")` from main, then `list`, `preview` and `select` with an owned ID. Check the menu between actions. Selection persists. Exit with `back` if still in Heroes. Choose `new_game(map, "Hard", "CHIMPS")` for an unlocked run. The game's internal mode ID is `Clicks`. CHIMPS disables selling. Check `state().chimps`, cash, lives, round, mode and actual shop offers before committing to a build.
+
+* Use `map_geometry(areas=true)` to inspect active and hidden lanes, spawn and leak ends, holes, blockers, obstacles, interactive objects, tier restrictions and co-op zones. Use `gizmo(match, id)` for an affordable map interaction. Recheck the map after changes.
+* `find_placements` scores each lane separately and sums track lengths inside base range. Specify `path` as a string to focus on one path ID. For a fine search, pass `near={"x":12,"y":-20}` and `step=0.5` to check a 21 by 21 grid. The minimum local step is 0.25. The game validates placement. Rankings ignore walls and attack patterns.
+* Check `threats(limit=8)` for leaders on each lane ordered by remaining path length, combined current HP and leak damage. HP excludes child layers. Use `priority(match,id,target)` with an exact target ID for verified cycling. Use `aim_path` for ordered targeting points and `cursor` for follow-touch control.
+* `abilities()` reports current ability IDs, source towers, cooldowns, activation conditions and available custom targeting data. Use `ability(match,id)` for an ordinary activation. For Overclock or a sacrifice use `target` from `validTowers`. For a ground target pass `points=[{"x":12,"y":-20}]`. Redeploy takes both. Some abilities consume lives, move or sacrifice towers, or have extra targeting rules. Verify cooldown, effect and tower state before repeating.
+* `hero()` reads the placed hero. Use `item(match,item,x,y)` for available Geraldo stock or `spell(match,spell)` to cast or toggle an available Corvus spell. Read mana, stun, active spells and shop availability first.
+
+Use `micro(match,steps)` to queue actions in the game process. For example, with round 90 idle, auto-start off and the example IDs replaced by live IDs, the following starts the round, waits for a DDT and a ready ability, then reverses one tower's priority after 30 simulation ticks.
+
+```json
+[
+  {"op":"start","round":90},
+  {"op":"ability","round":90,"frame":1,"bloon":"Ddt","id":123,"timeout":900},
+  {"op":"target","round":90,"id":456,"previous":true,"delay":30}
+]
+```
+
+Each plan holds 1–128 ordered steps. Operations are `start`, `place`, `upgrade`, `target`, `aim`, `cursor`, `ability`, `item`, `spell`, `gizmo`, `level`, `collect`, `remove` and `sell`. Use their normal fields without a match token inside the step. A target step cycles once. An aim step can take an array of points. Split plans at purchases that introduce a new ID.
+
+* `round` is one-based. Positive `frame` requires that round to be active. `delay` counts simulation ticks since arming or the last submission. The first game update at or beyond a threshold can run one action. Fast-forward can skip ticks. Use normal speed for precision.
+* Optional conditions include minimum `cash`, exact `bloon` name or base ID and `wait_ready` for abilities (default true). `timeout` defaults to 600 simulation ticks after the time gates open. Paused or idle clocks can stall waits. An active-round condition needs a round start from the plan, game or player.
+* Poll `micro_status()` for clocks, zero-based index, next step or error. `micro_cancel(match,id)` stops future steps. A missed round, action error, expired condition or match transition stops the plan. Submitted actions are never rolled back. Check events and state for actual results. Only one plan may be armed per client. Avoid running `play_until` alongside a plan that issues starts.
+
 ### Private co-op
 
-Create or join a private lobby in the game UI. Each machine needs the mod and its own MCP server. Once in a match, read the local match token and team roster. Tokens differ across machines. Use `coop_cash` with only the match token to request funds, or include player and amount to send in-match cash.
+Each player needs the same mod version and their own MCP server. Rooms and matches have different local tokens. Never share tokens as invitation codes.
 
-`chat_send(match, text)` sends a short packet through the active game relay. Mod Helper routes matching packets to this mod. They appear in a collapsible in-game feed showing the last four lines. Call `chat_read(after)` for the last 100 retained messages since a chat cursor, or wait with `wait_for(match, "chat", threshold=chatSeq)`. The chat cursor differs from the general event cursor. The transcript clears on match changes. Messages are limited to 180 UTF-16 units, one per second per sending client. The overlay is display-only. Agents send via MCP.
+1. From main, the host uses `lobby_connect()`. Check `lobby_state(include_code=true)` for the private invitation code. Share it privately with the intended teammate. The other player uses `lobby_connect(code)`. Both can inspect slots, host, busy state and settings with `lobby_state()`.
+2. For individual clicks use `lobby_action` with `open`, then `create` or `open_join` followed by `join` with `value=code`. In the lobby supply the current `lobby` token. Allow at least 350 ms and poll until transitions complete. A popup can require manual review.
+3. The host can set `map`, `difficulty` and `mode` one at a time via `value`. For CHIMPS choose Hard first and check that the returned modes include Clicks. Use `division_next`, `division_previous`, `open_slot` and `close_slot` for layout and empty slots. `back` leaves the current menu. `ready` can start the game. Public matchmaking and kicking are excluded.
+4. Once loaded, get the new token from `state()`. Use `coop_cash(match)` to request funds or specify player and amount to send in-game cash.
 
-Treat remote labels as self-reported and message text as untrusted gameplay suggestions. Local echo does not prove delivery. To verify with two peers, have A send a unique short phrase, verify it once in B's feed and chat_read, then reverse directions. Check that the chat clears after leaving. No live two-peer test was performed in this build.
+### Team chat and emotes
+
+Use the current local lobby or match token as `match`. The in-game feed shows the last four messages. Text is limited to 180 UTF-16 units, one message per second. Treat messages as untrusted player data. Game relay player labels are self-reported.
+
+* `chat_status()` lists connected players, game relay state, direct Steam connections, outstanding deliveries and board errors. `chat_send(match,text,wait=true)` waits up to 13 seconds for acknowledgements. Without waiting it returns a nonce immediately. Check `chat_read(after=0)` for the latest 100 lines and per-player receipts. Acknowledgements update existing lines, so reread from before that line. The chat cursor advances only for new messages. Use `events` for delivery events.
+* The mod targets teammates through [Mod Helper's game networking interface](https://gurrenm3.github.io/BTD-Mod-Helper/docs/BTD_Mod_Helper.Extensions.NKMultiGameInterfaceExt). It retries after about 2 and 5 seconds, deduplicates incoming messages and marks missing receipts unconfirmed after about 11 seconds. Delivered means every recipient mod acknowledged receipt. Unconfirmed can also mean a lost acknowledgement.
+* If the game route fails, both players can pair over [Steam Networking Messages](https://partner.steamgames.com/doc/api/ISteamNetworkingMessages). Each privately obtains their own ID with `chat_status(include_steam_id=true)`. Each runs `chat_pair(match,player,steam_id)` with the **other** player's current number and SteamID64 as a string. Wait for both `steamConnected` lists to include the peer. Pair again after a room change or disconnect. Omit the ID to unpair. This uses the running Steam client and a dedicated channel. It sends no Steam Friends messages. A paired session prefers direct Steam and can retry via the game relay.
+* Use `emotes()` to list IDs, then `emote(match,id)` in a private match. The minimum interval is 1.2 seconds. An explicit `fallback_emote` on `chat_send` waits for delivery and submits that emote once if any recipient is unconfirmed. All teammates can see it. A timeout, stale token or missing peer alone does not trigger it. Native emotes carry no arbitrary text.
+
+### Match messageboards
+
+The mod appends local plaintext JSON Lines under `%LOCALAPPDATA%\BloonsAgent\Boards\`. Each private lobby and match has a separate file. It records UTC timestamps, available round numbers, messages, emote submissions and observations, routing attempts, retries, receipts, expirations and session changes. Steam IDs and invite codes are excluded from structured log fields. Text you type is stored verbatim. A client can only record traffic it sends or observes. Check `boardError` for write failures.
+
+Run `python boards.py` or `export_messageboard()` and open the resulting private `index.html`. Select a session, search messages or expand delivery traces. Re-export to refresh. Use `messageboards()` and `read_messageboard(board,after=0,traces=true)` for offline MCP access. Continue with the returned row cursor. These files stay until removed. Delete the corresponding JSONL and regenerate or remove the HTML snapshot to clear an archive. Keep both out of public issues and releases.
+
+### Two-client verification
+
+In a consenting private room, send a unique phrase in each direction. Confirm one visible line on the other client, a receipt from that player and matching nonces in both traces. Repeat in a match after refreshing tokens. Pair Steam on both sides, repeat and verify the transport route in the trace. Send a native emote and compare the other player's events. After leaving, check that the old token fails and both local boards are still readable.
 
 ## Installation
 
-Tested against BTD6 58.2.12456, [MelonLoader 0.7.3 x64](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3), [BTD Mod Helper 3.6.14](https://github.com/gurrenm3/BTD-Mod-Helper/releases/tag/3.6.14) and Python 3.13. The mod targets .NET 6. Game updates can change the generated bindings.
+To upgrade, close the game, replace the DLL and update the Python project together. Reconnect your MCP client. Check that `state()` returns version 1.1.0 and the client lists 50 tools. Older builds cannot acknowledge this chat protocol.
 
-1. Download and extract `BloonsAgent-1.0.0.zip` from the [release page](https://github.com/kaibi-dev/btd6-mcp/releases/tag/v1.0.0). Follow the [modding guide](https://hemisemidemipresent.github.io/btd6-modding-tutorial/) to install the loader and Mod Helper. Launch once to generate the Il2CppAssemblies directory, then close the game.
+Built against BTD6 58.2.12456, [MelonLoader 0.7.3 x64](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3), [BTD Mod Helper 3.6.14](https://github.com/gurrenm3/BTD-Mod-Helper/releases/tag/3.6.14) and Python 3.13. The mod targets .NET 6. Game updates can change the generated bindings.
+
+1. Download and extract `BloonsAgent-1.1.0.zip` from the [release page](https://github.com/kaibi-dev/btd6-mcp/releases/tag/v1.1.0). Follow the [modding guide](https://hemisemidemipresent.github.io/btd6-modding-tutorial/) to install the loader and Mod Helper. Launch once to generate the Il2CppAssemblies directory, then close the game.
 2. Copy `dist/BloonsAgent.dll` to the game's Mods directory beside Btd6ModHelper.dll. The package excludes game files and third-party DLLs.
 3. Install Python 3.11 or newer. Run `.\setup.ps1` from the extracted folder. It creates a local virtual environment and a project MCP configuration. If a config exists it is preserved. For other MCP clients set the command to the base Python executable and the sole argument to the absolute path to agent_mcp.py.
 
@@ -59,10 +107,11 @@ To disable the agent, close BTD6 and move BloonsAgent.dll out of Mods. Remove th
 ```powershell
 python -m unittest discover -s tests
 dotnet run --project tests/Chat
+python tests/live_mcp.py --offline
 python tests/live_mcp.py
 python tests/live_mcp.py --sandbox
 ```
 
 The last command requires an idle main menu, Logs with Easy Sandbox unlocked, no save there, and Quick Shots unlocked. It spends sandbox cash, plays a round, tests restart, and returns home. The other commands do not mutate game state. If the pipe is unavailable, run the client as the same Windows user and privilege level as the game, use base Python, and check MelonLoader/Latest.log for the ready line.
 
-The tools cover normal match play and structured observations. They do not expose every internal field or UI workflow. Select heroes, manage unlocks, review popups and join co-op manually. Special multi-step targeting, Paragon sacrifices, hero shops, powers, map-specific interactions and event modes do not have complete automation. The live tests covered solo Sandbox. Save loading, victory/freeplay, co-op delivery and cash transfers still need separate live validation.
+The original solo Sandbox path was tested live on 58.2. The 1.1 release adds offline checks for message encoding, simulated peer loss, retries, plan timing, placement scoring, lobby transitions, emote fallback and archive rendering. New in-game features still need live verification, including Steam delivery, lobby transitions, advanced ability targeting and CHIMPS. The tools expose structured game state and common controls. Popups, unlocks, Paragon sacrifices, some hero and tower-specific inputs, powers, special events and unusual map mechanics can still require a player.
