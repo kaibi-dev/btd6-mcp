@@ -5,7 +5,7 @@ public sealed partial class Agent
     private Timeline? plan;
     private int lastCheck = -1;
     private object MicroStatus() => new {
-        match, tick = B.Simulation.time.elapsed, frame = B.Simulation.roundTime.elapsed,
+        match, tick = B.Simulation.time.elapsed, frame = rounds.Frame(Active(), B.Simulation.roundTime.elapsed),
         id = plan?.Id, status = plan?.State ?? "idle", index = plan?.Index,
         total = plan?.Steps.Length, next = plan?.Next?.args, error = plan?.Error
     };
@@ -54,7 +54,7 @@ public sealed partial class Agent
                 bool active = Active();
                 if (active && tick == lastCheck) return;
                 lastCheck = tick;
-                current.Tick(tick, B.GetCurrentRound()+1, B.Simulation.roundTime.elapsed, active,
+                current.Tick(tick, B.GetCurrentRound()+1, rounds.Frame(active, B.Simulation.roundTime.elapsed), active,
                     Condition, step => {
                         Act(step.op, step.args);
                         Emit("micro_step", new { current.Id, index = current.Index, step.op, tick });

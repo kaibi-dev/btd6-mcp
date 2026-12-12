@@ -29,7 +29,8 @@ public sealed partial class Agent
     private readonly Dictionary<int, (ChatPacket hello, long next, int count)> handshakes = new();
     private Delivery delivery = new();
     private NativeChat native = new();
-    private int wrongRoom, malformed, wrongPeer;
+    private int wrongRoom, malformed, wrongPeer, otherRecipient, decoded, targeted, unreadableTarget;
+    private readonly Dictionary<int, (string kind, string route, long at)> lastSeen = new();
     private long chatSeq, lastSend, nextChatPoll;
     private bool expanded = true;
     private string board = "";
@@ -56,13 +57,18 @@ public sealed partial class Agent
     private void ClearChat()
     {
         foreach (var item in delivery.Queue) Log("cancelled", new { item.Packet.nonce, item.Packet.to });
-        Log("closed");
+        Log("closed", new { targeted, unreadableTarget, decoded, otherRecipient, wrongRoom, wrongPeer, malformed });
         board = "";
         boardError = null;
         delivery = new Delivery();
         native = new NativeChat();
+        readiness = new Readiness();
+        ledger = new CashLedger();
+        lastFunding = 0;
+        otherRecipient = decoded = targeted = unreadableTarget = 0;
         wrongRoom = malformed = wrongPeer = 0;
         handshakes.Clear();
+        lastSeen.Clear();
         steam.Clear();
         transcript.Clear();
         incoming.Clear();
@@ -99,7 +105,7 @@ public sealed partial class Agent
         if (board == r.token) return;
         if (board.Length > 0) ClearChat();
         board = r.token;
-        Log("opened", new { stage = Ready ? "match" : "lobby", player = r.self, r.peers,
+        Log("opened", new { version = ModVersion, stage = Ready ? "match" : "lobby", player = r.self, r.peers,
             map = Ready ? B.GetMapName() : InGameData.Editable.selectedMap,
             mode = Ready ? B.Model.gameMode : InGameData.Editable.selectedMode,
             difficulty = Ready ? B.GetDifficultyName() : InGameData.Editable.selectedDifficulty });
@@ -109,8 +115,18 @@ public sealed partial class Agent
     {
         if (message.code == PeerTargetedMessage.CODE)
         {
-            var inner = message.TryCast<PeerTargetedMessage>()?.Message;
-            if (inner == null) return false;
+            Interlocked.Increment(ref targeted);
+            Message? inner;
+            try
+            {
+                // Mod Helper can supply a base Message even for a peer envelope.
+                var envelope = message.TryCast<PeerTargetedMessage>();
+                if (envelope == null && message.bytes is { Length: > 4 and <= ChatPacket.MaxBytes + 128 } raw)
+                    envelope = new PeerTargetedMessage(raw);
+                inner = envelope?.Message;
+            }
+            catch { Interlocked.Increment(ref unreadableTarget); return false; }
+            if (inner == null) { Interlocked.Increment(ref unreadableTarget); return false; }
             message = inner;
         }
         bool shared = message.code == NativeChat.HelperCode;
@@ -119,7 +135,11 @@ public sealed partial class Agent
         var packet = bytes == null || bytes.Length > ChatPacket.MaxBytes ? null :
             shared ? NativeChat.Unwrap((byte[])bytes) : ChatPacket.Decode((byte[])bytes);
         if (packet == null && shared) return false;
-        if (packet != null && incoming.Count < 128) incoming.Enqueue(packet);
+        if (packet != null && incoming.Count < 128)
+        {
+            Interlocked.Increment(ref decoded);
+            incoming.Enqueue(packet);
+        }
         else Interlocked.Increment(ref malformed);
         return true;
     }
@@ -157,7 +177,7 @@ public sealed partial class Agent
 
     private void Receive(Room r, ChatPacket p, bool direct)
     {
-        if (p.to != r.self) return;
+        if (p.to != r.self) { otherRecipient++; return; }
         if (!r.peers.Contains(p.player)) { wrongPeer++; return; }
         if (!NativeChat.SameRoom(p, r.key, direct ? null : r.RelayKey))
         {
@@ -166,7 +186,22 @@ public sealed partial class Agent
             return;
         }
         string route = direct ? "steam" : p.route;
+        lastSeen[p.player] = (p.kind, route, Environment.TickCount64);
         Log("receive", new { p.nonce, p.player, p.kind, route });
+        if (p.kind is "ready" or "ready_ack")
+        {
+            if (Ready) return;
+            var now = Environment.TickCount64;
+            var before = readiness.Status(r.self, p.player, now);
+            var declared = readiness.Declared(r.self, p.player, now);
+            if (readiness.Receive(p, r.self, now, reply => Transmit(r, reply, 1, direct)) && !direct)
+                native.Confirm(p, now);
+            var after = readiness.Status(r.self, p.player, now);
+            if (before?.ready != after?.ready) ReadyEvent(p.player, after?.ready);
+            if (p.kind == "ready" && readiness.Declared(r.self, p.player, now) != declared)
+                Log("ready_declaration", new { p.player, declaredReady = readiness.Declared(r.self, p.player, now) });
+            return;
+        }
         if (!direct && p.kind == "probe")
         {
             Transmit(r, new(p.nonce, r.self, "", p.room, p.player, "pong", route), 1, false);
@@ -175,7 +210,15 @@ public sealed partial class Agent
         if (!direct && p.kind == "pong")
         {
             if (native.Confirm(p, Environment.TickCount64))
-                Log("route_verified", new { p.player, route });
+                Log("route_verified", new { p.nonce, p.player, route, probeMs = native.ProbeTimes(p.player)[route] });
+            return;
+        }
+        if (p.kind is "cash" or "fulfilled" or "cancelled")
+        {
+            if (!Ready || phase != "playing" || B.Simulation.GameOver) return;
+            if (delivery.First(p) && ledger.Apply(p, false, Environment.TickCount64) is { } request)
+                CashEvent("cash_notice", request);
+            Transmit(r, new(p.nonce, r.self, "", p.room, p.player, "ack", p.route), 1, direct);
             return;
         }
         if (p.kind == "ack")
@@ -183,6 +226,11 @@ public sealed partial class Agent
             if (delivery.Acknowledge(p with { room = r.key }))
             {
                 if (!direct) native.Confirm(p, Environment.TickCount64);
+                if (ledger.Receipt(p.nonce, p.player, "delivered") is { } request)
+                {
+                    CashEvent("cash_notice_receipt", request);
+                    return;
+                }
                 transcript.FirstOrDefault(x => x.local && x.message.nonce == p.nonce)?.confirmed.Add(p.player);
                 Log("delivered", new { p.nonce, p.player, route });
                 Emit("chat_delivered", new { p.nonce, p.player, route });
@@ -214,6 +262,10 @@ public sealed partial class Agent
             }
             EnsureBoard(r);
             native.Prune(r.peers);
+            if (Ready) ledger.Disconnect(r.self, r.peers);
+            foreach (var departed in lastSeen.Keys.Except(r.peers).ToArray()) lastSeen.Remove(departed);
+            if (!Ready && CurrentMenu?.TryCast<CoopLobbyScreen>() is { } screen)
+                SyncLobby(screen, r);
             for (int i = 0; i < 16 && incoming.TryDequeue(out var packet); i++) Receive(r, packet, false);
             foreach (int peer in steam.Paired.Except(r.peers).ToArray())
             {
@@ -244,6 +296,7 @@ public sealed partial class Agent
                 }
             }
             TickDelivery(r, now);
+            if (!Ready) PollReady(r, now);
         }
         catch (Exception e)
         {
@@ -254,6 +307,11 @@ public sealed partial class Agent
 
     private void TickDelivery(Room r, long now) => delivery.Tick(now, (p, n) =>
         Transmit(r, p with { route = native.Route(p.to, n) }, n, steam.Ready(p.to) && n != 2), p => {
+            if (ledger.Receipt(p.nonce, p.to, "unconfirmed") is { } request)
+            {
+                CashEvent("cash_notice_receipt", request);
+                return;
+            }
             transcript.FirstOrDefault(x => x.local && x.message.nonce == p.nonce)?.unconfirmed.Add(p.to);
             Log("unconfirmed", new { p.nonce, p.to });
             Emit("chat_unconfirmed", new { p.nonce, p.to });
@@ -272,9 +330,12 @@ public sealed partial class Agent
                 messages = transcript.Where(x => x.seq > after).ToArray() };
         }
         if (op == "chat_status") return new {
-            match = r.token, player = r.self, r.peers, gameRelay = r.net?.IsConnected == true,
+            match = r.token, version = ModVersion, player = r.self, r.peers, gameRelay = r.net?.IsConnected == true,
             relayPeer = r.net?.PeerID, probeId = native.ProbeId, wrongRoom, wrongPeer, malformed,
-            nativeRoutes = r.peers.Select(player => new { player, verified = native.Verified(player) }).ToArray(),
+            targeted, unreadableTarget, decoded, otherRecipient, settingsMismatches = readiness.Mismatches,
+            nativeRoutes = r.peers.Select(player => new { player, verified = native.Verified(player),
+                probeMs = native.ProbeTimes(player), lastReceived = lastSeen.TryGetValue(player, out var seen) ?
+                    new { seen.kind, seen.route, ageMs = Environment.TickCount64 - seen.at } : null }).ToArray(),
             steamPaired = steam.Paired, steamConnected = steam.Connected, steamError = steam.Error,
             steamId = j.TryGetProperty("include_steam_id", out var show) && show.GetBoolean() ? SteamChat.LocalId() : null,
             chatSeq, board, boardError, pending = delivery.Queue.Select(p => new { p.Packet.nonce, p.Packet.to, p.Attempt }).ToArray()

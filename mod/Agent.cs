@@ -22,7 +22,8 @@ namespace BloonsAgent;
 
 public sealed partial class Agent : BloonsTD6Mod
 {
-    internal const string ModVersion = "1.1.1";
+    internal const string ModVersion = "1.2.0";
+    private readonly RoundState rounds = new();
     private PipeHost? host;
     private string match = "";
     private string phase = "loading";
@@ -54,6 +55,7 @@ public sealed partial class Agent : BloonsTD6Mod
     private void Reset(string next)
     {
         plan = null;
+        rounds.Reset();
         lastRequest = lastTransfer = null;
         lobbyPointer = IntPtr.Zero;
         match = next == "playing" ? Guid.NewGuid().ToString("N")[..12] : "";
@@ -87,10 +89,29 @@ public sealed partial class Agent : BloonsTD6Mod
     public override void OnMatchStart() => Reset("playing");
     public override void OnRestart() => Reset("playing");
     public override void OnMatchEnd() => Reset("ended");
-    public override void OnRoundStart() => Emit("round_started", B.GetCurrentRound() + 1);
-    public override void OnRoundEnd() => Emit("round_ended", B.GetCurrentRound() + 1);
-    public override void OnVictory() { phase = "victory"; Emit(phase); }
-    public override void OnDefeat() { phase = "defeat"; Emit(phase); }
+    public override void OnRoundStart()
+    {
+        rounds.Begin(B.Simulation.roundTime.elapsed);
+        Emit("round_started", B.GetCurrentRound() + 1);
+    }
+    public override void OnRoundEnd()
+    {
+        rounds.Reset();
+        Emit("round_ended", B.GetCurrentRound() + 1);
+    }
+    public override void OnVictory() => Finish("victory");
+    public override void OnDefeat() => Finish("defeat");
+    private void Finish(string result)
+    {
+        phase = result;
+        if (plan?.Running == true)
+        {
+            plan.Stop(result);
+            Emit("micro_done", new { plan.Id, plan.State, plan.Index, plan.Error });
+        }
+        Emit(result);
+        Log(result);
+    }
     public override void OnTowerPlaced(Il2CppAssets.Scripts.Simulation.Towers.Tower t) =>
         Emit("placed", new { id = t.Id.Raw, model = t.towerModel.name });
     public override void OnTowerUpgraded(Il2CppAssets.Scripts.Simulation.Towers.Tower t, string upgrade, TowerModel model) =>
@@ -102,7 +123,7 @@ public sealed partial class Agent : BloonsTD6Mod
     {
         var op = Arg(j, "op");
         if (op == "heroes") return HeroMenu(j);
-        if (op is "lobby_state" or "lobby_action") return Lobby(j, op == "lobby_state");
+        if (op is "lobby_state" or "lobby_action" or "lobby_ready" or "lobby_start_checked") return Lobby(j, op);
         if (op is "chat_read" or "chat_send" or "chat_pair" or "chat_status" or "chat_probe") return Chat(op, j);
         if (op == "events")
         {
@@ -139,7 +160,6 @@ public sealed partial class Agent : BloonsTD6Mod
         }
         Require(Arg(j, "match") == match, "Missing or stale match");
         Require(!Game.instance.IsInPublicCoop(), "Public co-op controls disabled");
-        if (op == "emote") return Emotes(j, true);
         if (op is "restart" or "home" or "freeplay")
         {
             Require(!I.IsCoop, "Solo only");
@@ -152,6 +172,7 @@ public sealed partial class Agent : BloonsTD6Mod
             return new { submitted = op };
         }
         Require(phase == "playing" && !B.Simulation.GameOver, "Match ended");
+        if (op == "emote") return Emotes(j, true);
         if (op is "micro" or "micro_cancel") return Micro(op, j);
         return Act(op, j);
     }

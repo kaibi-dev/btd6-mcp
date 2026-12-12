@@ -10,13 +10,16 @@ public sealed partial class Agent
     private static bool Active()
     {
         B.GetRoundDisplayInfo(out _, out bool active, out _);
-        return active;
+        return active && !RoundState.Terminal(activeAgent?.phase ?? "", B.Simulation.GameOver);
     }
 
     private object State(JsonElement j)
     {
         bool compact = j.TryGetProperty("compact", out var c) && c.GetBoolean();
         int p = PlayerId;
+        bool terminal = RoundState.Terminal(phase, B.Simulation.GameOver);
+        bool active = !terminal && Active();
+        var rawLives = B.GetHealth();
         var summary = new Dictionary<string, int>();
         if (!compact)
         {
@@ -29,10 +32,11 @@ public sealed partial class Agent
         return new {
             version = ModVersion, inMatch = true, match, seq, phase, menu = Menu, popup = Popup,
             map = B.GetMapName(), difficulty = B.GetDifficultyName(), mode = B.Model.gameMode,
-            round = B.GetCurrentRound() + 1, endRound = B.GetEndRound() + 1, active = Active(),
+            round = B.GetCurrentRound() + 1, endRound = B.GetEndRound() + 1, active, terminal,
             paused = I.ClockStopped(), pausedHere, fast = Clock.FastForwardActive,
             autoStart = B.Simulation.autoPlay, freeplay = I.IsFreePlay,
-            lives = B.GetHealth(), shield = B.GetShield(), cash = B.GetCash(p), availableCash = B.GetAvailableCash(p),
+            lives = phase == "defeat" ? 0 : Math.Max(0, rawLives), rawLives,
+            shield = B.GetShield(), cash = B.GetCash(p), availableCash = B.GetAvailableCash(p),
             player = p, coop = I.IsCoop, players = B.GetPlayerCount(), hero = I.SelectedHero,
             coopCash = I.IsCoop && !Game.instance.IsInPublicCoop() ? CashStatus() : null,
             team = I.IsCoop && I.coopGame != null ? I.coopGame.AllPlayers.ToList().Select(x => new {
@@ -41,8 +45,8 @@ public sealed partial class Agent
             }).ToArray() : null,
             towers = compact ? null : Towers().Select(TowerInfo).ToArray(),
             abilities = compact ? null : B.GetAllAbilities(p, false).ToList().Select(a => DescribeAbility(a, false)).ToArray(),
-            micro = plan?.State, tick = B.Simulation.time.elapsed, frame = B.Simulation.roundTime.elapsed,
-            chimps = B.Model.gameMode == "Clicks", startRound = B.Model.startRound + 1,
+            micro = plan?.State, tick = B.Simulation.time.elapsed, frame = rounds.Frame(active, B.Simulation.roundTime.elapsed),
+            chimps = B.Model.gameMode == "Clicks", startRound = RoundState.Start(B.Model.startRound),
             bloons = compact ? null : summary, chatSeq
         };
     }

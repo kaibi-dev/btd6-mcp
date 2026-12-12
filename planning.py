@@ -72,6 +72,18 @@ def find_sites(match, tower, limit, step, near=None, path=None):
     return {"tower": item, "sites": rank_sites(legal, paths, item["range"], limit, step if near else 18)}
 
 
+def stop_reason(state, match):
+    if state.get("match") != match:
+        return "match_changed"
+    if state["phase"] in ("victory", "defeat"):
+        return state["phase"]
+    if state.get("terminal"):
+        return "game_over"
+    if state["phase"] != "playing":
+        return "match_changed"
+    return None
+
+
 def play(match, through, seconds, cash_goal, stop_on_leak):
     if not 1 <= seconds <= 60 or not 1 <= through <= 10000:
         raise GameError("Seconds must be 1–60 and through must be a positive round up to 10000.")
@@ -80,8 +92,8 @@ def play(match, through, seconds, cash_goal, stop_on_leak):
     issued = None
     while True:
         s = call("state", compact=True)
-        if s.get("match") != match or s["phase"] != "playing":
-            reason = "match_changed"
+        reason = stop_reason(s, match)
+        if reason:
             break
         if s["coop"] or s["autoStart"]:
             raise GameError("Use solo play with auto-start off so the agent controls round boundaries.")

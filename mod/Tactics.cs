@@ -27,7 +27,7 @@ public sealed partial class Agent
             id = a.ability.Id.Raw, tower = a.TowerId.Raw, name = a.model.displayName, ready = a.IsReady,
             a.model.addedViaUpgrade, a.model.canActivateBetweenRounds, a.model.livesCost,
             enabled = a.IsEnabled, active = a.IsActive, passive = a.IsPassive,
-            usable = a.IsEnabled && !a.IsPassive && a.IsReady && a.CanUseAbility() &&
+            usable = activeAgent?.phase == "playing" && !B.Simulation.GameOver && a.IsEnabled && !a.IsPassive && a.IsReady && a.CanUseAbility() &&
                 (a.model.canActivateBetweenRounds || Active()) && (a.model.livesCost <= 0 || B.GetHealth() > a.model.livesCost),
             remaining = a.CooldownRemaining, cooldown = a.CooldownTotal, charges = a.CurrentAdditionalCharges,
             input, validTowers = Targets(raw)?.Select(t => t.Raw).ToArray(),

@@ -51,7 +51,8 @@ class BoardTests(unittest.TestCase):
         self.assertNotIn("/*ARCHIVE*/[]", html)
 
     def test_cash_observations_are_distinct_from_submissions(self):
-        kinds = ["request_cash_submitted", "cash_request_received", "send_cash_submitted", "cash_received"]
+        kinds = ["request_cash_submitted", "cash_request_received", "send_cash_submitted", "cash_received",
+                 "agent_ready", "cash_notice", "cash_notice_receipt"]
         path = self.root / (self.board + ".jsonl")
         path.write_text("".join(json.dumps({"kind": k, "data": {"player": 1}}) + "\n" for k in kinds))
         self.assertEqual([e["kind"] for e in boards.read(self.board)["entries"]], kinds)
@@ -63,7 +64,46 @@ class AgentTests(unittest.TestCase):
         self.assertTrue({"heroes", "abilities", "lobby_connect", "lobby_action", "micro", "chat_pair",
                          "emotes", "chat_status", "read_messageboard", "export_messageboard"} <= tools.keys())
         self.assertIn("steps", tools["micro"].inputSchema["required"])
-        self.assertEqual(len(tools), 51)
+        self.assertEqual(len(tools), 53)
+        self.assertIn("lobby_ready", tools)
+        self.assertIn("resolve_cash", tools)
+
+    @patch("agent_mcp.time.sleep")
+    @patch("agent_mcp.call")
+    def test_guarded_start_is_separate_from_declaration(self, call, _):
+        call.side_effect = [dict(lobby="a", readiness={"allReady": False}),
+                            dict(lobby="a", readiness={"allReady": True}), {}]
+        self.assertTrue(agent.lobby_ready("a", True, 5)["readiness"]["allReady"])
+        self.assertEqual([c.args[0] for c in call.call_args_list], ["lobby_ready", "lobby_state"])
+        agent.lobby_action("ready", lobby="a", require_ready=True)
+        call.assert_called_with("lobby_start_checked", lobby="a")
+        with self.assertRaises(GameError):
+            agent.lobby_action("create", require_ready=True)
+
+    @patch("agent_mcp.call")
+    def test_terminal_state_precedes_round_and_cash_conditions(self, call):
+        for phase in ("defeat", "victory"):
+            for active in (True, False):
+                call.return_value = dict(match="a", phase=phase, active=active, lives=-35)
+                self.assertEqual(agent.wait_for("a", "round_end")["reason"], phase)
+                with patch("planning.call", return_value=call.return_value) as poll:
+                    self.assertEqual(planning.play("a", 100, 10, None, True)["reason"], phase)
+                    poll.assert_called_once_with("state", compact=True)
+        self.assertEqual(agent.wait_for("b", "event")["reason"], "match_changed")
+        call.return_value = dict(match="a", phase="playing", terminal=True)
+        self.assertEqual(agent.wait_for("a", "cash")["reason"], "game_over")
+
+    @patch("agent_mcp.call")
+    def test_tracked_cash_cannot_mix_request_and_send(self, call):
+        agent.coop_cash("r", requested_amount=200, purpose="Camo", donor=1)
+        agent.coop_cash("r", player=2, amount=200, request_id="id")
+        agent.resolve_cash("r", "id", "fulfilled")
+        with self.assertRaises(GameError):
+            agent.coop_cash("r", player=2, amount=200, requested_amount=200)
+        with self.assertRaises(GameError):
+            agent.coop_cash("r", request_id="id")
+        self.assertEqual([c.args[0] for c in call.call_args_list],
+                         ["request_cash_tracked", "send_cash_tracked", "resolve_cash"])
 
     @patch("agent_mcp.time.sleep")
     @patch("agent_mcp.call")
@@ -81,7 +121,7 @@ class AgentTests(unittest.TestCase):
     @patch("agent_mcp.call")
     def test_relay_is_not_delivery(self, call, *_):
         call.side_effect = [dict(probeId="x", peers=[1]),
-                            dict(probeId="x", gameRelay=True, nativeRoutes=[dict(player=1, verified=[])])]
+                            dict(probeId="x", gameRelay=True, nativeRoutes=[dict(player=1, verified=["team"], probeMs={})])]
         result = agent.chat_probe("room")
         self.assertFalse(result["reachable"])
         self.assertEqual(result["unconfirmed"], [1])

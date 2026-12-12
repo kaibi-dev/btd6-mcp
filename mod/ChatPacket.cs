@@ -5,7 +5,9 @@ using System.Text;
 namespace BloonsAgent;
 
 internal sealed record ChatPacket(string nonce, int player, string text, string room, int to, string kind = "message",
-    string route = "peer", string? relay = null)
+    string route = "peer", string? relay = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    Funding? funds = null)
 {
     public const int MaxBytes = 1536;
     public static bool Valid(string? s) => !string.IsNullOrWhiteSpace(s) && s.Length <= 180
@@ -24,8 +26,14 @@ internal sealed record ChatPacket(string nonce, int player, string text, string 
             if (p == null || !Guid.TryParseExact(p.nonce, "N", out _) || p.room?.Length != 24 ||
                 p.player is < 1 or > 4 || p.to is < 1 or > 4 || p.player == p.to ||
                 p.route is not ("peer" or "team" or "helper") || p.relay is { Length: not 24 }) return null;
+            if (p.funds != null && p.kind != "cash") return null;
             return p.kind switch {
+                "cash" when p.funds is { amount: >= 1 and <= 100000000, round: >= 1 and <= 10000 } &&
+                    p.text is { Length: <= 100 } && (p.text == "" || Valid(p.text)) => p,
+                "fulfilled" or "cancelled" when Guid.TryParseExact(p.text, "N", out _) => p,
                 "message" when Valid(p.text) => p,
+                "ready" or "ready_ack" when p.text is { Length: 25 } && p.text[..24].All(Uri.IsHexDigit)
+                    && (p.text[24] is '0' or '1' || p.kind == "ready_ack" && p.text[24] == '?') => p,
                 "ack" or "hello" or "welcome" or "probe" or "pong" when p.text == "" => p,
                 _ => null
             };
@@ -42,6 +50,7 @@ internal sealed class NativeChat
     public static readonly string[] Routes = { "peer", "team", "helper" };
     private readonly Dictionary<int, HashSet<string>> verified = new();
     private readonly Dictionary<int, string> probes = new();
+    private readonly Dictionary<int, Dictionary<string, long>> replies = new();
     public string? ProbeId { get; private set; }
     public long Started { get; private set; }
 
@@ -65,8 +74,8 @@ internal sealed class NativeChat
     {
         ProbeId = Guid.NewGuid().ToString("N");
         Started = now;
-        verified.Clear();
         probes.Clear();
+        replies.Clear();
         foreach (int peer in peers) probes[peer] = ProbeId;
     }
 
@@ -74,18 +83,25 @@ internal sealed class NativeChat
     {
         foreach (var peer in verified.Keys.Except(peers).ToArray()) verified.Remove(peer);
         foreach (var peer in probes.Keys.Except(peers).ToArray()) probes.Remove(peer);
+        foreach (var peer in replies.Keys.Except(peers).ToArray()) replies.Remove(peer);
     }
 
     public bool Confirm(ChatPacket p, long now)
     {
-        if (p.kind == "pong" && (now - Started > 6000 || probes.GetValueOrDefault(p.player) != p.nonce))
-            return false;
-        if (p.kind is not ("ack" or "pong")) return false;
+        if (p.kind == "pong")
+        {
+            if (now - Started > 6000 || probes.GetValueOrDefault(p.player) != p.nonce) return false;
+            if (!replies.TryGetValue(p.player, out var times)) replies[p.player] = times = new();
+            if (!times.TryAdd(p.route, now - Started)) return false;
+        }
+        if (p.kind is not ("ack" or "pong" or "ready_ack")) return false;
         if (!verified.TryGetValue(p.player, out var routes)) verified[p.player] = routes = new();
-        return routes.Add(p.route);
+        return routes.Add(p.route) || p.kind == "pong";
     }
 
     public string[] Verified(int peer) => Routes.Where(r => verified.GetValueOrDefault(peer)?.Contains(r) == true).ToArray();
+    public Dictionary<string, long> ProbeTimes(int peer) =>
+        replies.TryGetValue(peer, out var times) ? new(times) : new();
     public string Route(int peer, int attempt) => Verified(peer).Concat(Routes).Distinct().ElementAt(attempt - 1);
     public static bool SameRoom(ChatPacket packet, string room, string? relay) =>
         packet.room == room || (relay != null && packet.relay == relay);
@@ -101,6 +117,7 @@ internal sealed class Delivery
     private static readonly int[] Delays = { 0, 2000, 5000, 11000 };
 
     public IEnumerable<Pending> Queue => pending.Values;
+    public void Cancel(string nonce, int to) => pending.Remove((nonce, to));
 
     public void Start(ChatPacket packet, long now) =>
         pending.Add((packet.nonce, packet.to), new(packet, now, 0));

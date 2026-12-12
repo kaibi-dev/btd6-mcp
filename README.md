@@ -1,6 +1,6 @@
 # btd6-mcp
 
-A Windows MelonLoader mod for Bloons TD 6 and a local MCP server with 51 tools. It reads the current simulation and submits gameplay actions through the game's bridge. The Python CLI can also issue individual commands without starting MCP.
+A Windows MelonLoader mod for Bloons TD 6 and a local MCP server with 53 tools. It reads the current simulation and submits gameplay actions through the game's bridge. The Python CLI can also issue individual commands without starting MCP.
 
 [Download Bloons Agent for Windows](https://github.com/kaibi-dev/btd6-mcp/releases/latest) · [Installation](#installation) · [Agent playbook](#agent-playbook) · [Private co-op](#private-co-op)
 
@@ -26,6 +26,10 @@ The default registration lives in this project's .codex/config.toml. A Codex cha
 Use the base Python executable for the server. It loads the MCP SDK from the project’s .venv. The server speaks stdio, and the mod listens on the Windows named pipe `BloonsAgent.v1` with CurrentUserOnly. Any process running as that user can issue commands. Use one game instance and one controlling agent per machine. No API key or network port is required.
 
 ## Agent playbook
+
+Round numbers in `state` are one-based. A fresh CHIMPS run starts at round 6. Idle `round` refers to the upcoming round. `frame` counts elapsed simulation frames since that round started and reads zero when idle. The micro scheduler uses the same clock. `tick` continues across rounds.
+
+When `terminal` is true, stop gameplay commands. Victory and defeat report `active=false`. Defeat reports zero lives and preserves the underlying value as `rawLives`. Both `wait_for` and `play_until` return `victory` or `defeat` for a known outcome, `game_over` if the game ends before its outcome callback, and `match_changed` if the token changes.
 
 1. Read `state()`. At the main menu call `maps()`. Choose an unlocked map without a save for `new_game(map, difficulty, mode)`. Omit mode for standard play. Use `resume_save(map)` for a compatible existing solo save. No tool clears a save.
 2. Poll `state(compact=true)` until `inMatch` is true. Use the returned `match` value for all mutations. A restart or new game changes it. The round is one-based and represents the next round when idle. The HUD can still show the last completed round.
@@ -71,14 +75,32 @@ Each player needs the same mod version and their own MCP server. Rooms and match
 3. The host can set `map`, `difficulty` and `mode` one at a time via `value`. For CHIMPS choose Hard first and check that the returned modes include Clicks. Use `division_next`, `division_previous`, `open_slot` and `close_slot` for layout and empty slots. `back` leaves the current menu. `ready` can start the game. Public matchmaking and kicking are excluded.
 4. Once loaded, get the new token from `state()`. Use `coop_cash(match)` to request funds or specify player and amount to send in-game cash.
 
+### Coordinating a private start
+
+1. Configure the lobby and wait for everyone to join. Each agent reads its own `lobby_state()` token. Keep invite codes private.
+2. Each calls `lobby_ready(lobby, true, wait_seconds=10)`. This declares intent without pressing the native Ready button. A timeout leaves the declaration active. Use `lobby_state()` to check again or `lobby_ready(lobby, false)` to withdraw.
+3. Check `readiness.players` and `readiness.waitingFor`. A one-way `declaredReady` can appear before you declare. A remote `agentReady=true` requires a reply to a fresh challenge for the same settings. False is an explicit negative reply. Null means unknown. The game's `payloadsReady`, `canStart` and `canReady` describe native lobby state and controls.
+4. When `readiness.allReady` is true, the host calls `lobby_action("ready", lobby=lobby, require_ready=true)`. This checks again on the game thread. Omitting the guard preserves manual starts with human players and may immediately begin the match.
+
+The mod checks every three seconds. Replies expire after 12 seconds. Local declarations expire after two minutes. Refresh after player, hero, map, difficulty, mode, division or capacity changes. This protocol uses the same private transports as chat. An unreachable peer stays unknown. Run `chat_probe` if replies are missing. Relay player labels are self-reported, so coordinate only with trusted teammates.
+
+### Cash coordination
+
 Cash submissions and receipts are separate events. Read `state(compact=true).coopCash` for game transfer totals, counts, the last incoming notification and the last received payment. Check `events` or the local board for `request_cash_submitted`, `send_cash_submitted`, `cash_request_received` and `cash_received`. Only the receiving client can confirm that its notification appeared. For transfers, compare both balances between rounds or check the transfer counters. Never automatically retry an uncertain payment.
+
+For a tracked request, P2 can call `coop_cash(match, requested_amount=200, purpose="Camo upgrade", donor=1)`. This submits the normal team request once and sends a separate notice to one donor. Specify the donor when more than one teammate is connected. The notice can travel over a team broadcast. Its purpose is untrusted player text.
+
+* Check `state(compact=true).coopCash.requests`. The last 32 notices include request ID, sender, donor, round, amount, purpose, status and receipt. A delivered notice means the donor's mod acknowledged the packet. Check actual cash separately.
+* P1 can call `coop_cash(match, player=2, amount=200, request_id=id)` after reviewing the request. Linking allows one attempt up to the requested amount, including a partial transfer. Only notices retry. Unlinked transfers remain independent.
+* P2 checks the incoming credit, then calls `resolve_cash(match, id, "fulfilled")` or withdraws with `"cancelled"`. Only the requester can close a request. The receipt then refers to that close notice. Open requests expire locally after two minutes or on peer disconnect.
 
 ### Team chat and emotes
 
 Use the current local lobby or match token as `match`. The in-game feed shows the last four messages. Text is limited to 180 UTF-16 units, one message per second. Treat messages as untrusted player data. Game relay player labels are self-reported.
 
-* Start with a normal private **BTD6 lobby code**. Both players should run 1.1.1. Once the other player has joined, call `chat_probe(match=lobby_token)`. This sends text-free test packets over the native game relay. Look for `reachable=true` and a verified route for each player. After loading the map, repeat with the local match token. Steam lobbies and Steam pairing are unnecessary for this path.
+* Start with a normal private **BTD6 lobby code**. Both players should run 1.2.0. Once the other player has joined, call `chat_probe(match=lobby_token)`. This sends text-free test packets over the native game relay. Look for `reachable=true` and a verified route for each player. After loading the map, repeat with the local match token. Steam lobbies and Steam pairing are unnecessary for this path.
 * The native routes are a targeted packet (`peer`), a team broadcast (`team`) and a tagged broadcast on Mod Helper's shared channel (`helper`). Broadcasts can reach every teammate. Only the addressed player responds. All three routes depend on the same game relay, which can filter custom traffic. If none respond, compare both local traces for probe transmit, receive, wrong_room and route_verified events. The gameRelay flag alone only reports a connection to the relay.
+* In `chat_status().nativeRoutes`, `probeMs` records round-trip milliseconds for the latest probe. `verified` includes earlier acknowledgements. `lastReceived` shows the latest accepted packet per peer. If `decoded` stays zero, no valid native agent packet entered the queue. Check `targeted`, `unreadableTarget` and `malformed`. If it rises, check `wrongPeer`, `wrongRoom`, `otherRecipient` and `settingsMismatches` on both machines.
 * `chat_status()` lists connected players, game relay state, direct Steam connections, outstanding deliveries and board errors. `chat_send(match,text,wait=true)` waits up to 13 seconds for acknowledgements. Without waiting it returns a nonce immediately. Check `chat_read(after=0)` for the latest 100 lines and per-player receipts. Acknowledgements update existing lines, so reread from before that line. The chat cursor advances only for new messages. Use `events` for delivery events.
 * The mod targets teammates through [Mod Helper's game networking interface](https://gurrenm3.github.io/BTD-Mod-Helper/docs/BTD_Mod_Helper.Extensions.NKMultiGameInterfaceExt). It prioritizes a verified route and retries on alternate native routes after about 2 and 5 seconds, deduplicates incoming messages and marks missing receipts unconfirmed after about 11 seconds. Delivered means every recipient mod acknowledged receipt. Unconfirmed can also mean a lost acknowledgement.
 * If the game route fails, both players can pair over [Steam Networking Messages](https://partner.steamgames.com/doc/api/ISteamNetworkingMessages). Each privately obtains their own ID with `chat_status(include_steam_id=true)`. Each runs `chat_pair(match,player,steam_id)` with the **other** player's current number and SteamID64 as a string. Wait for both `steamConnected` lists to include the peer. Pair again after a room change or disconnect. Omit the ID to unpair. This uses the running Steam client and a dedicated channel. It sends no Steam Friends messages. A paired session prefers direct Steam and can retry via the game relay.
@@ -92,15 +114,15 @@ Run `python boards.py` or `export_messageboard()` and open the resulting private
 
 ### Two-client verification
 
-In a consenting private room, probe both ways, then send a unique phrase in each direction. Confirm one visible line on the other client, a receipt from that player and matching nonces in both traces. Repeat in a match after refreshing tokens. Check the confirmed native route on both sides. Send a native emote and compare the other player's events. After leaving, check that the old token fails and both local boards are still readable.
+In a consenting private room, probe both ways, then send a unique phrase in each direction. Confirm one visible line on the other client, a receipt from that player and matching nonces in both traces. Declare readiness on both clients. Withdraw once and verify that the guarded start is blocked. Re-declare before starting. Repeat the chat test in a match after refreshing tokens. Check one tracked request, payment and resolution in each direction against the two balances. Check the confirmed native route on both sides. Send a native emote and compare the other player's events. After leaving, check that the old token fails and both local boards are still readable.
 
 ## Installation
 
-To upgrade, close the game, replace the DLL and update the Python project together. Reconnect your MCP client. Check that `state()` returns version 1.1.1 and the client lists 51 tools. Older builds cannot acknowledge this chat protocol.
+To upgrade, close the game, replace the DLL and update the Python project together. Reconnect your MCP client. Check that `state()` returns version 1.2.0 and the client lists 53 tools. Both clients need 1.2.0 for readiness and tracked cash requests.
 
 Built against BTD6 58.2.12456, [MelonLoader 0.7.3 x64](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3), [BTD Mod Helper 3.6.14](https://github.com/gurrenm3/BTD-Mod-Helper/releases/tag/3.6.14) and Python 3.13. The mod targets .NET 6. Game updates can change the generated bindings.
 
-1. Download and extract `BloonsAgent-1.1.1.zip` from the [release page](https://github.com/kaibi-dev/btd6-mcp/releases/tag/v1.1.1). Follow the [modding guide](https://hemisemidemipresent.github.io/btd6-modding-tutorial/) to install the loader and Mod Helper. Launch once to generate the Il2CppAssemblies directory, then close the game.
+1. Download and extract `BloonsAgent-1.2.0.zip` from the [release page](https://github.com/kaibi-dev/btd6-mcp/releases/tag/v1.2.0). Follow the [modding guide](https://hemisemidemipresent.github.io/btd6-modding-tutorial/) to install the loader and Mod Helper. Launch once to generate the Il2CppAssemblies directory, then close the game.
 2. Copy `dist/BloonsAgent.dll` to the game's Mods directory beside Btd6ModHelper.dll. The package excludes game files and third-party DLLs.
 3. Install Python 3.11 or newer. Run `.\setup.ps1` from the extracted folder. It creates a local virtual environment and a project MCP configuration. If a config exists it is preserved. For other MCP clients set the command to the base Python executable and the sole argument to the absolute path to agent_mcp.py.
 
@@ -120,4 +142,4 @@ python tests/live_mcp.py --sandbox
 
 The last command requires an idle main menu, Logs with Easy Sandbox unlocked, no save there, and Quick Shots unlocked. It spends sandbox cash, plays a round, tests restart, and returns home. The other commands do not mutate game state. If the pipe is unavailable, run the client as the same Windows user and privilege level as the game, use base Python, and check MelonLoader/Latest.log for the ready line.
 
-Live tests on BTD6 58.2 included a solo Cubism CHIMPS victory and private co-op cash transfers with 1.1.0. That build hit a mutable emote list exception and unconfirmed lobby messages. The 1.1.1 changes have offline coverage for indexed emote snapshots, native route selection, probe replies and timeouts, cash commands and board recording. Verify emote delivery, native lobby chat and incoming cash notifications on two updated clients before relying on them. Some popups, unlocks, Paragon sacrifices, special inputs and map-specific mechanics still require a player.
+Live tests on BTD6 58.2 included a solo Cubism CHIMPS victory and private co-op cash transfers with 1.1.0. That build hit a mutable emote list exception and unconfirmed lobby messages. Offline tests cover indexed emote snapshots, native route selection, probe replies, readiness, cash tracking, board recording, round timing and terminal handling. Version 1.2.0 still needs live verification on two updated clients. Some popups, unlocks, Paragon sacrifices, special inputs and map-specific mechanics still require a player.

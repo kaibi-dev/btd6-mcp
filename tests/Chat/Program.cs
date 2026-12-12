@@ -35,6 +35,10 @@ Check(!native.Confirm(pong with { player = 3 }, 210), "Unexpected peer");
 Check(!native.Confirm(pong, 6500), "Late response");
 Check(native.Confirm(pong, 250) && native.Route(1,1) == "team", "Prioritize confirmed team route");
 Check(native.Route(1,2) == "peer" && native.Route(1,3) == "helper", "Different retries");
+Check(native.ProbeTimes(1)["team"] == 50, "Probe latency");
+native.Begin(new[] { 1 }, 300);
+native.Confirm(pong with { kind = "ready_ack", route = "peer" }, 320);
+Check(native.ProbeTimes(1).Count == 0 && !native.Confirm(pong, 350), "Separate probe and control receipts");
 native.Prune(Array.Empty<int>());
 Check(native.Verified(1).Length == 0 && !native.Confirm(pong, 260), "Forget departed peer");
 var wrapped = original with { route = "helper", relay = ChatPacket.Room("lobby-relay", "code") };
@@ -113,4 +117,95 @@ foreach (var bad in new[] { "[]", """[{"op":"restart"}]""", """[{"op":"start","r
     try { Plan(bad); throw new Exception("Invalid plan accepted"); }
     catch (ArgumentException) { }
 }
-Console.WriteLine("Native routes, probes, emote snapshot, chat codec, retry, receipts, expiry and timeline passed.");
+var clock = new RoundState();
+Check(RoundState.Start(6) == 6 && RoundState.Start(1) == 1 && RoundState.Start(0) == 1, "Display round");
+Check(RoundState.Terminal("defeat", false) && RoundState.Terminal("victory", false) &&
+    RoundState.Terminal("playing", true) && !RoundState.Terminal("playing", false), "Terminal phases");
+clock.Begin(20829);
+Check(clock.Frame(true, 20840) == 11 && clock.Frame(false, 20900) == 0, "Round frame vs cumulative time");
+clock.Begin(21882);
+Check(clock.Frame(true, 21884) == 2, "Next round resets frame");
+clock.Reset();
+Check(clock.Frame(true, 25) == 0 && clock.Frame(true, 29) == 4, "Late join");
+
+var a = new Readiness();
+var b = new Readiness();
+int[] peers = { 2 };
+string scope = ChatPacket.Room("settings", "Hard Clicks test");
+a.Sync(scope);
+b.Sync(scope);
+a.Declare(true, 100);
+ChatPacket? question = null, answer = null;
+void Ask(long at)
+{
+    question = answer = null;
+    a.Poll(1, peers, lobby, at, (p, _) => question = ChatPacket.Decode(p.Encode()));
+    b.Receive(question!, 2, at, p => answer = ChatPacket.Decode(p.Encode()));
+}
+void Accept(long at) => Check(a.Receive(answer!, 1, at, _ => throw new Exception()), "Fresh answer");
+Ask(100);
+Check(b.Declared(2, 1, 100) == true && b.Status(2, 1, 100) == null &&
+    b.Declared(2, 1, 12100) == null, "One-way declaration is visible but unconfirmed");
+Accept(101);
+Check(!a.All(1, peers, 102) && a.Status(1, 2, 102)?.ready == null, "No implicit readiness");
+b.Declare(false, 200);
+Ask(3100);
+Accept(3101);
+Check(a.Status(1, 2, 3102)?.ready == false, "Explicit not ready");
+b.Declare(true, 5000);
+Ask(6100);
+var stale = answer!;
+Check(!a.Receive(stale with { nonce = original.nonce }, 1, 6100, _ => { }), "Wrong nonce");
+Accept(6101);
+Check(a.All(1, peers, 6102) && !a.All(1, Array.Empty<int>(), 6102) &&
+    !a.All(1, new[]{2,3}, 6102) && !a.All(1, peers, 18101), "Require fresh replies from all players");
+Check(!a.Receive(stale, 1, 18102, _ => { }), "Replay cannot refresh readiness");
+Ask(19000);
+Check(!a.Receive(answer!, 1, 22000, _ => { }), "Late reply");
+Ask(23000);
+Accept(23001);
+b.Declare(false, 23100);
+b.Poll(2, new[]{1}, lobby, 23101, (p, _) => a.Receive(p, 1, 23101, _ => { }));
+Check(!a.All(1, peers, 23102), "Withdrawal");
+Ask(26000);
+var delayed = answer! with { text = scope + "1" };
+a.Receive(question! with { player = 2, to = 1, text = scope + "1" }, 1, 26001, _ => { });
+a.Receive(question! with { player = 2, to = 1, text = scope + "0" }, 1, 26002, _ => { });
+Check(!a.Receive(delayed, 1, 26003, _ => { }) && !a.All(1, peers, 26003), "In-flight positive after withdrawal");
+a.Sync(room);
+Check(a.Status(1, 1, 26500) == null && !a.Receive(stale, 1, 26500, _ => { }) &&
+    a.Mismatches == 1 && b.Status(2, 2, 150000) == null, "Settings change and local lease");
+Check(ChatPacket.Decode((stale with {text = "bad"}).Encode()) == null, "Malformed readiness");
+
+var ledger = new CashLedger();
+var donor = new CashLedger();
+var notice = original with { kind = "cash", funds = new Funding(200, 14), text = "Camo" };
+Check(ChatPacket.Decode(notice.Encode()) == notice &&
+    ChatPacket.Decode((notice with { funds = new Funding(-1, 14) }).Encode()) == null &&
+    ChatPacket.Decode((notice with { text = "<bad>" }).Encode()) == null, "Cash wire");
+Check(ledger.Apply(notice, true, 100)?.receipt == "pending" &&
+    ledger.Receipt(notice.nonce, 3, "delivered") == null &&
+    ledger.Receipt(notice.nonce, 1, "delivered")?.status == "open", "Notice receipt is not a payment");
+Check(donor.Apply(notice, false, 100)?.receipt == "received" &&
+    donor.Apply(notice, false, 110) == null, "Deduplicate cash notice");
+void RejectPayment(int to, int amount)
+{
+    try { donor.Reserve(notice.nonce, 1, to, amount, 200); throw new Exception("Invalid transfer allowed"); }
+    catch (InvalidOperationException) { }
+}
+RejectPayment(3, 200);
+RejectPayment(2, 201);
+Check(donor.Reserve(notice.nonce, 1, 2, 140, 200).submittedAmount == 140, "Reserve partial payment");
+RejectPayment(2, 60);
+var close = original with { kind = "fulfilled", nonce = Guid.NewGuid().ToString("N"), text = notice.nonce };
+Check(donor.Apply(close with {player = 3}, false, 300) == null &&
+    donor.Apply(close, false, 310)?.status == "fulfilled", "Only requester can resolve");
+var reordered = new CashLedger();
+reordered.Apply(close, false, 110);
+Check(reordered.Apply(notice, false, 120) == null, "Old notice cannot reopen a closed request");
+Check(ledger.Snapshot(120100).Single().status == "expired", "Expire old requests");
+var disconnected = new CashLedger();
+disconnected.Apply(notice, false, 100);
+disconnected.Disconnect(1, Array.Empty<int>());
+Check(disconnected.Snapshot(200).Single().status == "disconnected", "Expire requests on peer departure");
+Console.WriteLine("Native routes, emotes, chat, timeline, terminal phases, round clocks, two-peer readiness and cash ledger passed.");

@@ -8,7 +8,8 @@ from tempfile import NamedTemporaryFile
 ROOT = Path(os.getenv("LOCALAPPDATA", Path.home())) / "BloonsAgent" / "Boards"
 BOARD = re.compile("[a-f0-9]{12}")
 VISIBLE = {"imported", "incoming", "outgoing", "emote", "emote_submitted",
-           "request_cash_submitted", "send_cash_submitted", "cash_received", "cash_request_received"}
+           "request_cash_submitted", "send_cash_submitted", "cash_received", "cash_request_received",
+           "cash_notice", "cash_notice_receipt", "agent_ready"}
 
 
 def _rows(board):

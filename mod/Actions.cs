@@ -123,18 +123,22 @@ public sealed partial class Agent
                 B.SellRemoveable(p, r);
                 break;
             }
+            case "request_cash_tracked": case "resolve_cash":
+                return FundingAction(op, j, p);
             case "request_cash":
                 Require(I.IsCoop && I.IsCoOpReady() && I.coopGame.AllPlayers.ToList().Any(
                     x => x.PlayerNumber != p && !x.IsDisconnected), "No connected teammate");
                 B.RequestCash(p);
                 return CashSubmitted(op, p);
-            case "send_cash":
+            case "send_cash": case "send_cash_tracked":
                 Require(I.IsCoop && I.IsCoOpReady(), "Co-op is not ready");
                 int to = Int(j, "player", -1, 1, 4);
                 int amount = Int(j, "amount", -1, 1, 100000000);
                 Require(to != p && amount <= cash && I.coopGame.AllPlayers.ToList().Any(x => x.PlayerNumber == to && !x.IsDisconnected), "Invalid recipient or amount");
+                string? requestId = op == "send_cash_tracked" ? Arg(j, "request_id") : null;
+                if (requestId != null) ledger.Reserve(requestId, p, to, amount, Environment.TickCount64);
                 B.SendCash(p, to, amount);
-                return CashSubmitted(op, p, to, amount);
+                return CashSubmitted("send_cash", p, to, amount, requestId);
             default: throw new ArgumentException("Unknown operation");
         }
         return new { submitted = op, match, seq };

@@ -64,8 +64,47 @@ public sealed partial class Agent
         return lobbyToken;
     }
 
-    private object Lobby(JsonElement j, bool read)
+    private Readiness readiness = new();
+    private IntPtr lobbyNetwork;
+
+    private void SyncLobby(CoopLobbyScreen lobby, Room r)
     {
+        var settings = InGameData.Editable;
+        var network = r.net?.Pointer ?? IntPtr.Zero;
+        if (lobbyNetwork != network)
+        {
+            readiness = new();
+            lobbyNetwork = network;
+        }
+        var panels = lobby.playerPanels?.Where(x => x != null && x.SlotStatus == SlotStatus.Occupied)
+            .Select(x => new { player = (int)x.PlayerNumber, hero = x.HeroSet }).OrderBy(x => x.player).ToArray();
+        bool stable = !lobby.isUpdatingGameSettings && !lobby.gameCountdownStarted && panels != null &&
+            panels.Select(x => x.player).SequenceEqual(r.peers.Append(r.self).OrderBy(x => x));
+        var scope = stable ? ChatPacket.Room("settings", JsonSerializer.Serialize(new {
+            settings.selectedMap, settings.selectedDifficulty, settings.selectedMode, settings.coopDivisionType,
+            lobby.currCoopGameType, lobby.maxPlayers, panels
+        })) : "";
+        if (readiness.Sync(scope)) Log("ready_reset", new { stable, r.peers });
+    }
+
+    private void PollReady(Room r, long now) =>
+        readiness.Poll(r.self, r.peers, r.key, now, (p, n) =>
+            Transmit(r, p with { route = native.Route(p.to, n) }, n, steam.Ready(p.to) && n != 2));
+
+    private object ReadyStatus(Room r, long now) => new {
+        allReady = readiness.All(r.self, r.peers, now), stable = readiness.Scope != "",
+        freshMs = Readiness.FreshMs, leaseMs = Readiness.LeaseMs, mismatches = readiness.Mismatches,
+        waitingFor = r.peers.Append(r.self).Where(p => readiness.Status(r.self, p, now)?.ready != true).ToArray(),
+        players = r.peers.Append(r.self).OrderBy(n => n).Select(player => {
+            var s = readiness.Status(r.self, player, now);
+            return new { player, local = player == r.self, agentReady = s?.ready, ageMs = now - s?.at,
+                declaredReady = readiness.Declared(r.self, player, now) };
+        }).ToArray()
+    };
+
+    private object Lobby(JsonElement j, string op)
+    {
+        bool read = op == "lobby_state";
         if (Ready) {
             Require(read, "Already in a match");
             return new { screen = "match", match, coop = I.IsCoop };
@@ -80,6 +119,9 @@ public sealed partial class Agent
         string screen = main != null ? "main" : social != null ? "social" : join != null ? "join" :
             lobby != null ? "lobby" : "other";
         var token = lobby != null ? TokenFor(lobby) : "";
+        var room = token == "" ? null : CurrentRoom();
+        long now = Environment.TickCount64;
+        if (room != null) { EnsureBoard(room); SyncLobby(lobby!, room); }
         if (read)
         {
             if (lobby == null || token.Length == 0)
@@ -93,6 +135,7 @@ public sealed partial class Agent
                 screen, menu = Menu, busy = busy || lobby.isUpdatingGameSettings, privateLobby = true,
                 lobby = token, code = show ? conn.ID : null, host = conn.IsAuthority, player = conn.OwnPlayerNumber,
                 countdown = lobby.gameCountdownStarted, canStart = lobby.CanStartGame,
+                payloadsReady = lobby.payloadsReady, readiness = room == null ? null : ReadyStatus(room, now),
                 canReady = Usable(lobby.readyBtn), capacity = lobby.maxPlayers, chatSeq,
                 type = lobby.currCoopGameType.ToString(), map = settings.selectedMap,
                 difficulty = settings.selectedDifficulty, mode = settings.selectedMode,
@@ -100,13 +143,30 @@ public sealed partial class Agent
                 difficulties = lobby.difficultyDD?.options?.ToList().Select(x => x.text).ToArray(),
                 slots = lobby.playerPanels?.Where(x => x != null).Select(x => new {
                     slot = x.slotNumber, status = x.SlotStatus.ToString(), player = x.PlayerNumber,
+                    agentReady = room != null && x.SlotStatus == SlotStatus.Occupied ?
+                        readiness.Status(room.self, x.PlayerNumber, now)?.ready : null,
                     hero = x.HeroSet, host = x.hostIndicator != null && x.hostIndicator.activeInHierarchy,
                     canOpen = Usable(x.openSlotBtn), canClose = Usable(x.closeSlotBtn)
                 }).ToArray()
             };
         }
 
-        string action = Arg(j, "action");
+        if (op is "lobby_ready" or "lobby_start_checked")
+        {
+            if (lobby == null || room == null || Arg(j, "lobby") != token || readiness.Scope == "")
+                throw new InvalidOperationException("Stale or changing private lobby. Refresh lobby_state.");
+            if (op == "lobby_ready")
+            {
+                bool value = j.GetProperty("ready").GetBoolean();
+                Require(!value || !busy, "Wait for a clear lobby");
+                readiness.Declare(value, now);
+                ReadyEvent(room.self, value);
+                PollReady(room, now);
+                return new { lobby = token, readiness = ReadyStatus(room, now) };
+            }
+            Require(readiness.All(room.self, room.peers, now), "Missing fresh agent readiness. Refresh lobby_state.");
+        }
+        string action = op == "lobby_start_checked" ? "ready" : Arg(j, "action");
         Require(!busy && Environment.TickCount64 - lastLobbyAction > 350, "Menu transitioning, covered or busy. Refresh lobby_state.");
         if (lobby != null)
         {
@@ -136,6 +196,13 @@ public sealed partial class Agent
         }
         lastLobbyAction = Environment.TickCount64;
         return new { submitted = action, screen };
+    }
+
+    private void ReadyEvent(int player, bool? agentReady)
+    {
+        var data = new { player, agentReady };
+        Emit("agent_ready", data);
+        Log("agent_ready", data);
     }
 
     private static void ConfigureLobby(CoopLobbyScreen lobby, string action, JsonElement j)
@@ -189,7 +256,11 @@ public sealed partial class Agent
             var owned = manager.GetAllPurchasedEmotes(true);
             if (owned != null) ids.UnionWith(EmoteSnapshot.Read(() => owned.Count, i => owned[i]));
         }
-        catch (Exception ex) { warning = ex.GetType().Name; }
+        catch (Exception ex)
+        {
+            warning = ex.GetType().Name;
+            Log("emote_catalog_warning", new { method = "GetAllPurchasedEmotes", error = warning });
+        }
         var data = GameData.Instance.emoteData;
         var catalog = data.emotes;
         var entries = EmoteSnapshot.Read(() => catalog.Count, i => catalog[i]);
