@@ -9,6 +9,23 @@ import planning
 
 
 class TransportTests(unittest.TestCase):
+    def test_v1_response_envelopes(self):
+        for result in [None, False, [], {"submitted": "start"}]:
+            self.assertEqual(bridge.unwrap({"ok": True, "result": result}), result)
+        with self.assertRaisesRegex(bridge.GameError, "Stale match"):
+            bridge.unwrap({"ok": False, "error": "Stale match"})
+
+    def test_unknown_outcomes_have_no_implicit_success(self):
+        for value in [None, [], {}, {"ok": True}, {"ok": False, "error": 1},
+                      {"ok": 1, "result": "private"}, {"ok": "false", "result": "private"}]:
+            with self.assertRaisesRegex(bridge.GameError, "Inspect state") as caught:
+                bridge.unwrap(value)
+            self.assertNotIn("private", str(caught.exception))
+        for payload in [b"{", b"\xff"]:
+            packet = struct.pack("<I", len(payload)) + payload
+            with self.assertRaisesRegex(bridge.GameError, "Invalid JSON"):
+                bridge.receive(io.BytesIO(packet).read)
+
     def test_chunked(self):
         data = {"op": "chat_send", "text": "塔 🐒"}
         packet = bridge.frame(data)

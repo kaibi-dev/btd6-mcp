@@ -31,7 +31,20 @@ def receive(read):
     (size,) = struct.unpack("<I", exact(4))
     if not 1 <= size <= 32 * 1024 * 1024:
         raise GameError("Bad response length")
-    return json.loads(exact(size))
+    try:
+        return json.loads(exact(size))
+    except ValueError as exc:
+        raise GameError("Invalid JSON from game. Inspect state before repeating an action.") from exc
+
+
+def unwrap(response):
+    """Interpret the v1 envelope only after acknowledging the complete frame."""
+    if isinstance(response, dict):
+        if response.get("ok") is True and "result" in response:
+            return response["result"]
+        if response.get("ok") is False and isinstance(response.get("error"), str):
+            raise GameError(response["error"])
+    raise GameError("Invalid game response. Inspect state before repeating an action.")
 
 
 def call(op, **args):
@@ -63,9 +76,7 @@ def call(op, **args):
             stream.write(b"\x01")
     except OSError as exc:
         raise GameError(f"BloonsAgent unavailable ({exc.winerror or exc.errno}). Start modded BTD6 and check MelonLoader/Latest.log.") from exc
-    if not response["ok"]:
-        raise GameError(response["error"])
-    return response["result"]
+    return unwrap(response)
 
 
 if __name__ == "__main__":

@@ -4,6 +4,8 @@ A Windows MelonLoader mod for Bloons TD 6 and a local MCP server with 58 tools. 
 
 [Download Bloons Agent for Windows](https://github.com/kaibi-dev/btd6-mcp/releases/latest) · [Installation](#installation) · [Agent playbook](#agent-playbook) · [Private co-op](#private-co-op)
 
+[Contributing and architecture](CONTRIBUTING.md) · [MIT license](LICENSE) · [Offline simulation experiments](https://github.com/kaibi-dev/bloons-sim)
+
 **Account risk.** The [BTD6 modding guide](https://hemisemidemipresent.github.io/btd6-modding-tutorial/#hacker-pool) warns that mods can flag an account, including in private co-op. Prefer a separate modding account. Only play co-op with consenting private teammates who have matching game, mod and configuration versions. The mod checks Mod Helper's public co-op flag before submitting match actions. It does not bypass matchmaking restrictions.
 
 ## Play from Codex
