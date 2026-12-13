@@ -31,6 +31,8 @@ public sealed partial class Agent
         }
         return new {
             version = ModVersion, inMatch = true, match, seq, phase, menu = Menu, popup = Popup,
+            recoveries, gameOver = B.Simulation.GameOver,
+            controls = terminal || Popup || Menu != "" ? ControlSnapshot(j) : null,
             map = B.GetMapName(), difficulty = B.GetDifficultyName(), mode = B.Model.gameMode,
             round = B.GetCurrentRound() + 1, endRound = B.GetEndRound() + 1, active, terminal,
             paused = I.ClockStopped(), pausedHere, fast = Clock.FastForwardActive,

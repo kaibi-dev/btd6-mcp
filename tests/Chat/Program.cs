@@ -209,6 +209,36 @@ disconnected.Apply(notice, false, 100);
 disconnected.Disconnect(1, Array.Empty<int>());
 Check(disconnected.Snapshot(200).Single().status == "disconnected", "Expire requests on peer departure");
 Console.WriteLine("Native routes, emotes, chat, timeline, terminal phases, round clocks, two-peer readiness and cash ledger passed.");
+var recovery = new RecoveryGuard("run", 100, "retry_last_round", 1000);
+const string prompt = "Retry Last Round? Are you sure? Yes";
+Check(!recovery.Matches("run", 100, 1100, 41, 50, "Restart game?", false) &&
+    !recovery.Matches("run", 100, 1100, 41, 50, prompt, true) &&
+    !recovery.Matches("run", 100, 1100, 41, 50, "Spend 100 to retry last round?", false),
+    "Reject unrelated and paid dialogs");
+Check(recovery.Matches("run", 100, 1100, 41, 50, prompt, false) &&
+    recovery.Matches("run", 100, 1400, 41, 50, prompt, false), "Stable free retry");
+Check(!recovery.Matches("run", 100, 1500, 42, 50, prompt, false) &&
+    !recovery.Matches("run", 100, 1500, 41, 51, prompt, false) &&
+    !recovery.Matches("run", 100, 1500, 41, 50, "Changed", false) &&
+    !recovery.Matches("run", 101, 1500, 41, 50, prompt, false) &&
+    !recovery.Matches("other", 100, 1500, 41, 50, prompt, false) &&
+    recovery.Matches("run", 100, 90000, 41, 50, prompt, false), "Only the same bound prompt survives inspection");
+Check(!new RecoveryGuard("run", 100, "retry_last_round", 1000).Matches(
+    "run", 100, 16000, 41, 50, prompt, false), "Unbound prompt expires");
+var localized = new RecoveryGuard("run", 100, "retry_last_round", 1000) { Callback = 17 };
+Check(!localized.Matches("run", 100, 1100, 42, 18, prompt, false) &&
+    localized.Matches("run", 100, 1100, 42, 17, "Reintentar ronda", false), "Native callback identity");
+Check(RecoveryGuard.Restored("defeat", false, 1, false, false) &&
+    !RecoveryGuard.Restored("defeat", true, 1, false, false) &&
+    !RecoveryGuard.Restored("defeat", false, -35, false, false) &&
+    !RecoveryGuard.Restored("defeat", false, 1, false, true) &&
+    !RecoveryGuard.Restored("victory", false, 1, false, false) &&
+    RecoveryGuard.Restored("victory", false, 1, true, false), "Recover host only after native reset");
+var beforeRetry = new CashLedger();
+beforeRetry.Apply(notice, false, 100);
+beforeRetry.Invalidate();
+Check(beforeRetry.Snapshot(200).Single().status == "rewound", "Old request cannot be funded after retry");
+Console.WriteLine("Recovery, prompt identity, payment guards and rewound cash passed.");
 using var local = new RelayCodec(room);
 using var remote = new RelayCodec(room);
 using var other = new RelayCodec(lobby);

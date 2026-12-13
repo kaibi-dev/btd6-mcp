@@ -22,7 +22,7 @@ namespace BloonsAgent;
 
 public sealed partial class Agent : BloonsTD6Mod
 {
-    internal const string ModVersion = "1.3.0";
+    internal const string ModVersion = "1.4.0";
     private readonly RoundState rounds = new();
     private PipeHost? host;
     private string match = "";
@@ -55,6 +55,9 @@ public sealed partial class Agent : BloonsTD6Mod
     private void Reset(string next)
     {
         plan = null;
+        pendingMenu = null;
+        nextRecoveryCheck = restoredSince = lastMenuPress = 0;
+        recoveries = 0;
         rounds.Reset();
         lastRequest = lastTransfer = null;
         lobbyPointer = IntPtr.Zero;
@@ -74,6 +77,7 @@ public sealed partial class Agent : BloonsTD6Mod
     public override void OnDeinitializeMelon() { activeAgent = null; ClearChat(); host?.Dispose(); }
     public override void OnUpdate()
     {
+        ObserveRecovery();
         DrainChat();
         RunMicro();
         host?.Pump(j => {
@@ -103,6 +107,9 @@ public sealed partial class Agent : BloonsTD6Mod
     public override void OnDefeat() => Finish("defeat");
     private void Finish(string result)
     {
+        if (phase == result) return;
+        pendingMenu = null;
+        restoredSince = 0;
         phase = result;
         if (plan?.Running == true)
         {
@@ -146,6 +153,7 @@ public sealed partial class Agent : BloonsTD6Mod
         switch (op)
         {
             case "state": return State(j);
+            case "game_controls": return Controls(j);
             case "shop": return Shop();
             case "map": return MapData(j);
             case "rounds": return Rounds(j);
@@ -160,15 +168,16 @@ public sealed partial class Agent : BloonsTD6Mod
         }
         Require(Arg(j, "match") == match, "Missing or stale match");
         Require(!Game.instance.IsInPublicCoop(), "Public co-op controls disabled");
+        if (op is "retry_last_round" or "confirm" or "cancel" or "next" or "resume" or "rejoin")
+            return Controls(j, op);
         if (op is "restart" or "home" or "freeplay")
         {
-            Require(!I.IsCoop, "Solo only");
-            if (op == "freeplay") Require(phase == "victory", "Victory required");
+            if (I.IsCoop || phase != "playing" || B.Simulation.GameOver || Menu != "" || Popup || op == "freeplay")
+                return Controls(j, op);
             if (plan?.Running == true) plan.Stop("transition");
             if (pausedHere) { I.ResumeClock(); pausedHere = false; }
             if (op == "home") I.QuitToMainMenu();
             if (op == "restart") B.Restart();
-            if (op == "freeplay") { I.StartFreePlay(); phase = "playing"; }
             return new { submitted = op };
         }
         Require(phase == "playing" && !B.Simulation.GameOver, "Match ended");

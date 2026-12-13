@@ -11,6 +11,7 @@
     <Compile Include="../../mod/CashLedger.cs" Link="CashLedger.cs" />
     <Compile Include="../../mod/Readiness.cs" Link="Readiness.cs" />
     <Compile Include="../../mod/RoundState.cs" Link="RoundState.cs" />
+    <Compile Include="../../mod/RecoveryGuard.cs" Link="RecoveryGuard.cs" />
     <Compile Include="../../mod/Timeline.cs" Link="Timeline.cs" />
     <Compile Include="../../mod/EmoteSnapshot.cs" Link="EmoteSnapshot.cs" />
   </ItemGroup>

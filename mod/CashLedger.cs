@@ -15,6 +15,11 @@ internal sealed class CashLedger
         internal string? closing;
     }
     private readonly List<Entry> items = new();
+    public void Invalidate()
+    {
+        foreach (var e in items)
+            if (e.status == "open") e.status = "rewound";
+    }
     private readonly HashSet<(string id, int from)> closed = new();
     private readonly Queue<(string id, int from)> order = new();
     private void Expire(long now)

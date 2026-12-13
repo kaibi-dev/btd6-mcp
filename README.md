@@ -1,6 +1,6 @@
 # btd6-mcp
 
-A Windows MelonLoader mod for Bloons TD 6 and a local MCP server with 53 tools. It reads the current simulation and submits gameplay actions through the game's bridge. The Python CLI can also issue individual commands without starting MCP.
+A Windows MelonLoader mod for Bloons TD 6 and a local MCP server with 55 tools. It reads the current simulation and submits gameplay actions through the game's bridge. The Python CLI can also issue individual commands without starting MCP.
 
 [Download Bloons Agent for Windows](https://github.com/kaibi-dev/btd6-mcp/releases/latest) · [Installation](#installation) · [Agent playbook](#agent-playbook) · [Private co-op](#private-co-op)
 
@@ -39,6 +39,17 @@ When `terminal` is true, stop gameplay commands. Victory and defeat report `acti
 6. Use `tower_detail(id)` for attacks and buffs. Buy one tier at a time with `upgrade(match, id, path)`. Top, middle and bottom are 0, 1 and 2. Check price, unlocked and blocked on each offer. Use `tower_action` for target cycling, hero levels, bank collection and selling. `aim` supplies a single point for an actionable mode. `cursor` submits a cursor location.
 7. Set `set_option` for fast-forward (speed), solo pause or auto_start. Resume before buying. Use `game_action` for start, collect all banks, restart, home or freeplay. `play_until` starts solo rounds through an inclusive goal with auto-start off. It stops issuing starts on timeout, pause, target cash or net life/shield loss. An ongoing round keeps running. `wait_for` only observes.
 8. Inspect `bloons` and `projectiles` while a round runs. These are live pages of up to 500 entries each. For a stable view pause solo play first. Use `ability` with the ability ID from state. Use `remove_obstacle` with an active obstacle ID. `events` retains 256 entries across matches in the current game process. Refresh state on a gap and filter by match.
+
+### Defeat, retries and menu recovery
+
+Use `game_controls(match)` for the currently enabled menu actions. The same information appears under `state(compact=true).controls` on result screens and popups. Check again after animations or when `busy` is true. An action being submitted doesn't guarantee that every teammate or the simulation has completed the transition.
+
+* After defeat, use `retry_last_round(match)` or `game_action(match, "retry_last_round")`. This presses the native free retry once, accepts its specific free confirmation and waits for positive lives and resumed play. It leaves the restored round idle when auto-start is off. A first-round loss may only offer a full restart. A retry can affect medal eligibility.
+* For manual review use `retry_last_round(match, confirm_free=false)`. Read `game_controls(match)`, check `dialog` and pass the returned `confirmation` token to `game_action(match, "confirm", confirmation=token)` or `"cancel"`. The token is tied to the original screen, button callback, popup and match. Unrelated prompts and purchases are excluded.
+* Use `restart` only for a complete reset. Use `home` to exit. On victory, `next` advances the results when offered and `freeplay` selects freeplay. `resume` closes the native pause menu. `next` also advances supported level-up rewards. `rejoin` uses a visible co-op reconnect control while the match is still present. These commands use `game_action` and may need a separate confirmation.
+* Assign one player to initiate a retry. Both agents should refresh `state` and check the match token, phase, round, cash and towers. When a checkpoint restores in place, `play_resumed` records the transition and `recoveries` increments. Open cash requests from the failed attempt become `rewound`. A complete game reload can issue a new token. Avoid repeating an unconfirmed action.
+
+During live solo testing on Cubism CHIMPS, the opening defeat offered Restart and Home. A round 10 defeat offered Retry Last Round. MCP accepted the free confirmation, observed the restored round with one life and $964, and verified a Ninja Discipline upgrade. Both players should update and reconnect MCP before testing co-op recovery.
 
 ### CHIMPS and ability timing
 
@@ -128,11 +139,11 @@ In a consenting private room, probe both ways, then send a unique phrase in each
 
 ## Installation
 
-To upgrade, close the game, replace the DLL and update the Python project together. Reconnect your MCP client. Check that `state()` returns version 1.3.0 and the client lists 53 tools. Both clients need 1.3.0 for the automatic relay.
+To upgrade, close the game, replace the DLL and update the Python project together. Reconnect your MCP client. Check that `state()` returns version 1.4.0 and the client lists 55 tools. Both clients need 1.3.0 for the automatic relay.
 
 Built against BTD6 58.2.12456, [MelonLoader 0.7.3 x64](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3), [BTD Mod Helper 3.6.14](https://github.com/gurrenm3/BTD-Mod-Helper/releases/tag/3.6.14) and Python 3.13. The mod targets .NET 6. Game updates can change the generated bindings.
 
-1. Download and extract `BloonsAgent-1.3.0.zip` from the [release page](https://github.com/kaibi-dev/btd6-mcp/releases/tag/v1.3.0). Follow the [modding guide](https://hemisemidemipresent.github.io/btd6-modding-tutorial/) to install the loader and Mod Helper. Launch once to generate the Il2CppAssemblies directory, then close the game.
+1. Download and extract `BloonsAgent-1.4.0.zip` from the [release page](https://github.com/kaibi-dev/btd6-mcp/releases/tag/v1.4.0). Follow the [modding guide](https://hemisemidemipresent.github.io/btd6-modding-tutorial/) to install the loader and Mod Helper. Launch once to generate the Il2CppAssemblies directory, then close the game.
 2. Copy `dist/BloonsAgent.dll` to the game's Mods directory beside Btd6ModHelper.dll. The package excludes game files and third-party DLLs.
 3. Install Python 3.11 or newer. Run `.\setup.ps1` from the extracted folder. It creates a local virtual environment and a project MCP configuration. If a config exists it is preserved. For other MCP clients set the command to the base Python executable and the sole argument to the absolute path to agent_mcp.py.
 
@@ -153,4 +164,4 @@ python tests/live_mcp.py --sandbox
 
 The optional `--relay` test connects three synthetic clients to the deployed service, verifies delivery and checks room isolation. It uses no real game data. The last command requires an idle main menu, Logs with Easy Sandbox unlocked, no save there, and Quick Shots unlocked. It spends sandbox cash, plays a round, tests restart, and returns home. The other commands do not mutate game state. If the pipe is unavailable, run the client as the same Windows user and privilege level as the game, use base Python, and check MelonLoader/Latest.log for the ready line.
 
-Live tests on BTD6 58.2 included a solo Cubism CHIMPS victory and private co-op cash transfers with 1.1.0. That build hit a mutable emote list exception and unconfirmed lobby messages. Offline tests cover indexed emote snapshots, native route selection, probe replies, readiness, cash tracking, board recording, round timing and terminal handling. In a 1.2.0 private lobby all three native probes went unanswered and direct Steam reported ConnectFailed (35). The separate 1.3.0 relay passed live synthetic tests, including .NET 6. Two updated game clients still need to confirm the full path. Some popups, unlocks, Paragon sacrifices, special inputs and map-specific mechanics still require a player.
+Live tests on BTD6 58.2 included a solo Cubism CHIMPS victory and private co-op cash transfers with 1.1.0. That build hit a mutable emote list exception and unconfirmed lobby messages. Offline tests cover indexed emote snapshots, native route selection, probe replies, readiness, cash tracking, board recording, round timing and terminal handling. In a 1.2.0 private lobby all three native probes went unanswered and direct Steam reported ConnectFailed (35). The separate 1.3.0 relay passed live synthetic tests, including .NET 6. Live private Bloody Puddles co-op on 1.3.0 confirmed cloud message receipts and tracked cash coordination. Co-op retry and recovery on 1.4.0 still need two-client verification. Some popups, unlocks, Paragon sacrifices, special inputs and map-specific mechanics still require a player.

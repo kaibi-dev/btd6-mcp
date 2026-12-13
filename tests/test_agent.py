@@ -64,9 +64,44 @@ class AgentTests(unittest.TestCase):
         self.assertTrue({"heroes", "abilities", "lobby_connect", "lobby_action", "micro", "chat_pair",
                          "emotes", "chat_status", "read_messageboard", "export_messageboard"} <= tools.keys())
         self.assertIn("steps", tools["micro"].inputSchema["required"])
-        self.assertEqual(len(tools), 53)
+        self.assertEqual(len(tools), 55)
+        self.assertTrue({"game_controls", "retry_last_round"} <= tools.keys())
         self.assertIn("lobby_ready", tools)
         self.assertIn("resolve_cash", tools)
+
+    @patch("agent_mcp.time.sleep")
+    @patch("agent_mcp.call")
+    def test_retry_confirms_once_then_checks_restored_play(self, call, _):
+        popup = dict(match="a", phase="defeat", popup=True, controls={
+            "actions": ["confirm", "cancel"], "confirmation": "token", "pending": "retry_last_round"})
+        call.side_effect = [dict(phase="defeat", actions=[]), dict(actions=["retry_last_round"]),
+                            dict(submitted="retry_last_round", request="token"), popup, {}, popup,
+                            dict(match="a", phase="playing", terminal=False, rawLives=1, round=14)]
+        result = agent.game_action("a", "retry_last_round")
+        self.assertEqual(result["reason"], "resumed")
+        self.assertEqual([c.args[0] for c in call.call_args_list],
+                         ["game_controls", "game_controls", "retry_last_round", "state", "confirm", "state", "state"])
+        self.assertEqual(call.call_args_list[4].kwargs, {"match": "a", "confirmation": "token"})
+
+    @patch("agent_mcp.time.sleep")
+    @patch("agent_mcp.call")
+    def test_retry_stops_for_other_popup_or_match(self, call, _):
+        for token, consent in (("changed", True), ("token", False)):
+            call.side_effect = [dict(actions=["retry_last_round"]), dict(request="token"),
+                                dict(match="a", phase="defeat", popup=True, controls={
+                                    "actions": ["confirm"], "confirmation": token, "pending": "retry_last_round"})]
+            self.assertEqual(agent.retry_last_round("a", consent)["reason"], "confirmation_required")
+        call.side_effect = [dict(actions=["retry_last_round"]), dict(request="token"), dict(match="other")]
+        self.assertEqual(agent.retry_last_round("a")["reason"], "match_changed")
+        self.assertFalse(any(c.args[0] == "confirm" for c in call.call_args_list))
+
+    @patch("agent_mcp.call")
+    def test_no_paid_retry_or_unscoped_confirmation(self, call):
+        call.return_value = dict(actions=["restart"], phase="defeat", retryCostPanel=True)
+        self.assertEqual(agent.retry_last_round("a")["reason"], "unavailable")
+        with self.assertRaises(GameError):
+            agent.game_action("a", "confirm")
+        call.assert_called_once_with("game_controls", match="a")
 
     @patch("agent_mcp.time.sleep")
     @patch("agent_mcp.call")
