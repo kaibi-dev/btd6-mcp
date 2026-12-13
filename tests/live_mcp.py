@@ -17,7 +17,8 @@ async def main():
         await client.initialize()
         tools = await client.list_tools()
         print(len(tools.tools), "tools")
-        assert len(tools.tools) >= 56
+        assert len(tools.tools) >= 58
+        assert {"maplist_maps", "maplist_play"} <= {t.name for t in tools.tools}
 
         async def run(name, expect_error=False, **args):
             response = await client.call_tool(name, args)

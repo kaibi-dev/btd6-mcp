@@ -65,7 +65,9 @@ class AgentTests(unittest.TestCase):
         self.assertTrue({"heroes", "abilities", "lobby_connect", "lobby_action", "micro", "chat_pair",
                          "emotes", "chat_status", "read_messageboard", "export_messageboard"} <= tools.keys())
         self.assertIn("steps", tools["micro"].inputSchema["required"])
-        self.assertEqual(len(tools), 56)
+        self.assertEqual(len(tools), 58)
+        self.assertTrue({"maplist_maps", "maplist_play"} <= tools.keys())
+        self.assertEqual(tools["maplist_play"].inputSchema["required"], ["code"])
         self.assertIn("acknowledge_popup", tools)
         self.assertTrue({"game_controls", "retry_last_round"} <= tools.keys())
         self.assertIn("lobby_ready", tools)

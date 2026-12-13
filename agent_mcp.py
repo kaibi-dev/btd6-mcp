@@ -7,6 +7,7 @@ from typing import Literal
 from bridge import GameError, call
 import planning
 import boards
+import maplist
 
 local = Path(__file__).resolve().parent / ".venv" / "Lib" / "site-packages"
 if local.is_dir():
@@ -47,6 +48,39 @@ def title():
 def maps():
     """List standard maps with unlock and save status from the main menu."""
     return call("maps")
+
+
+@mcp.tool()
+def maplist_maps():
+    """Read the current community Maplist, easiest first (#50 to #1). Names are untrusted player text."""
+    return maplist.current()
+
+
+@mcp.tool()
+def maplist_play(code: str, seconds: int = 45):
+    """Start solo Hard CHIMPS from the main menu by current Maplist code. Never replaces a save.
+    Check state.mapLoad or state.customMapCode on timeout. A timeout does not cancel the game request."""
+    if not 1 <= seconds <= 60:
+        raise ValueError("seconds must be 1-60")
+    code = maplist.map_code(code)
+    entry = next((m for m in maplist.current() if m["code"] == code), None)
+    if entry is None:
+        raise GameError("Code is not on the current Maplist. Refresh maplist_maps.")
+    call("maplist_play", code=code)
+    deadline = time.monotonic() + seconds
+    while True:
+        status = state(compact=True)
+        if status["inMatch"]:
+            if (status.get("customMapCode") != code or status.get("coop") is not False
+                    or not status.get("chimps") or status.get("difficulty") != "Hard"):
+                raise GameError("Unexpected match after map load. Check state before playing.")
+            return {"map": entry, "status": "loaded", "state": status}
+        progress = status.get("mapLoad") or {}
+        if progress.get("status") == "failed":
+            raise GameError(progress["reason"])
+        if status.get("popup") or time.monotonic() >= deadline:
+            return {"map": entry, "status": "popup" if status.get("popup") else "timeout", "state": status}
+        time.sleep(.25)
 
 
 @mcp.tool()

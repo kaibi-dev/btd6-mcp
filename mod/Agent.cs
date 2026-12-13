@@ -54,6 +54,8 @@ public sealed partial class Agent : BloonsTD6Mod
     }
     private void Reset(string next)
     {
+        mapDownload = null;
+        mapLoad = null;
         plan = null;
         pendingMenu = null;
         notices.Bind(null);
@@ -79,6 +81,7 @@ public sealed partial class Agent : BloonsTD6Mod
     public override void OnDeinitializeMelon() { activeAgent = null; ClearChat(); host?.Dispose(); }
     public override void OnUpdate()
     {
+        PollMapDownload();
         ObserveRecovery();
         DrainChat();
         RunMicro();
@@ -141,7 +144,8 @@ public sealed partial class Agent : BloonsTD6Mod
                 events = history.Skip((int)Math.Clamp(after - seq + history.Count, 0, history.Count)).ToArray() };
         }
         if (op == "state" && (!Ready || match.Length == 0))
-            return new { version = ModVersion, phase, menu = Menu, popup = Popup, seq, inMatch = false, title = UnityEngine.Object.FindObjectOfType<TitleScreen>() != null };
+            return new { version = ModVersion, phase, menu = Menu, popup = Popup, seq, inMatch = false, mapLoad, title = UnityEngine.Object.FindObjectOfType<TitleScreen>() != null };
+        if (op == "maplist_play") return StartMapDownload(Arg(j, "code"));
         if (op == "title")
         {
             var title = UnityEngine.Object.FindObjectOfType<TitleScreen>();
@@ -149,6 +153,7 @@ public sealed partial class Agent : BloonsTD6Mod
             title!.OnPlayButtonClicked();
             return new { submitted = op };
         }
+        if (op is "new_game" or "resume_save") Require(mapDownload == null, "A custom map is loading");
         if (op is "maps" or "new_game" or "resume_save") return MenuAction(op, j);
         Require(Ready && match.Length != 0, "No active match. Read state.");
         if (j.TryGetProperty("match", out var expected)) Require(expected.GetString() == match, "Stale match. Read state.");

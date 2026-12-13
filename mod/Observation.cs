@@ -34,6 +34,8 @@ public sealed partial class Agent
             recoveries, gameOver = B.Simulation.GameOver,
             controls = terminal || Popup || Menu != "" ? ControlSnapshot(j) : null,
             map = B.GetMapName(), difficulty = B.GetDifficultyName(), mode = B.Model.gameMode,
+            customMapCode = InGameData.CurrentGame?.playerContentInfo?.contentType == Il2CppNinjaKiwi.GUTS.Models.ContentBrowser.ContentType.Map
+                ? InGameData.CurrentGame.playerContentInfo.id : null,
             round = B.GetCurrentRound() + 1, endRound = B.GetEndRound() + 1, active, terminal,
             paused = I.ClockStopped(), pausedHere, fast = Clock.FastForwardActive,
             autoStart = B.Simulation.autoPlay, freeplay = I.IsFreePlay,
