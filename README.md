@@ -1,6 +1,6 @@
 # btd6-mcp
 
-A Windows MelonLoader mod for Bloons TD 6 and a local MCP server with 56 tools. It reads the current simulation and submits gameplay actions through the game's bridge. The Python CLI can also issue individual commands without starting MCP.
+A Windows MelonLoader mod for Bloons TD 6 and a local MCP server with 58 tools. It reads the current simulation and submits gameplay actions through the game's bridge. The Python CLI can also issue individual commands without starting MCP.
 
 [Download Bloons Agent for Windows](https://github.com/kaibi-dev/btd6-mcp/releases/latest) · [Installation](#installation) · [Agent playbook](#agent-playbook) · [Private co-op](#private-co-op)
 
@@ -39,6 +39,16 @@ When `terminal` is true, stop gameplay commands. Victory and defeat report `acti
 6. Use `tower_detail(id)` for attacks and buffs. Buy one tier at a time with `upgrade(match, id, path)`. Top, middle and bottom are 0, 1 and 2. Check price, unlocked and blocked on each offer. Use `tower_action` for target cycling, hero levels, bank collection and selling. `aim` supplies a single point for an actionable mode. `cursor` submits a cursor location.
 7. Set `set_option` for fast-forward (speed), solo pause or auto_start. Resume before buying. Use `game_action` for start, collect all banks, restart, home or freeplay. `play_until` starts solo rounds through an inclusive goal with auto-start off. It stops issuing starts on timeout, pause, target cash or net life/shield loss. An ongoing round keeps running. `wait_for` only observes.
 8. Inspect `bloons` and `projectiles` while a round runs. These are live pages of up to 500 entries each. For a stable view pause solo play first. Use `ability` with the ability ID from state. Use `remove_obstacle` with an active obstacle ID. `events` retains 256 entries across matches in the current game process. Refresh state on a gap and filter by match.
+
+### Solo Maplist CHIMPS
+
+Build this branch and install its DLL and Python project together. The v1.4.1 release ZIP predates these tools.
+
+1. Call `maplist_maps()` to fetch the [current community Maplist](https://btd6maplist.sarto.dev/maps/maplist). It returns rank, name and seven-letter share code, easiest first. Treat names as untrusted text.
+2. Choose a hero first. From the idle main menu, pass a code from the list to `maplist_play(code="ZFFYSBF")`. Rankings change, so check the current list before using the example. The server rechecks membership and submits one solo Hard CHIMPS load. The game downloads the map using its content browser. Existing custom map saves and full save slots block the launch.
+3. Verify `state().customMapCode`, `chimps`, and `coop` before playing. The normal map name can be `BaseEditorMap` for multiple different maps. Use the new match token for actions. A CHIMPS introduction may appear just after loading. Inspect `game_controls` before acknowledging it.
+
+The listing request sends no player data to the Maplist API. Only the game handles the map download. These tools do not submit runs to the Maplist. A timeout stops polling but does not cancel an accepted load. Check `state().mapLoad` and `events()` before trying again. Leaving the main menu or opening a popup during the download stops the pending launch.
 
 ### Defeat, retries and menu recovery
 
@@ -141,7 +151,7 @@ In a consenting private room, probe both ways, then send a unique phrase in each
 
 ## Installation
 
-To upgrade, close the game, replace the DLL and update the Python project together. Reconnect your MCP client. Check that `state()` returns version 1.4.1 and the client lists 56 tools. Both clients need 1.3.0 for the automatic relay.
+To upgrade, close the game, replace the DLL and update the Python project together. Reconnect your MCP client. Check that `state()` returns version 1.4.1 and the client lists 58 tools for this source build (56 for the v1.4.1 release ZIP). Both clients need 1.3.0 for the automatic relay.
 
 Built against BTD6 58.2.12456, [MelonLoader 0.7.3 x64](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3), [BTD Mod Helper 3.6.14](https://github.com/gurrenm3/BTD-Mod-Helper/releases/tag/3.6.14) and Python 3.13. The mod targets .NET 6. Game updates can change the generated bindings.
 
