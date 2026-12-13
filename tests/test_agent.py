@@ -52,7 +52,8 @@ class BoardTests(unittest.TestCase):
 
     def test_cash_observations_are_distinct_from_submissions(self):
         kinds = ["request_cash_submitted", "cash_request_received", "send_cash_submitted", "cash_received",
-                 "agent_ready", "cash_notice", "cash_notice_receipt"]
+                 "agent_ready", "cash_notice", "cash_notice_receipt", "popup_opened", "popup_changed",
+                 "popup_closed", "control_submitted", "play_resumed", "defeat", "victory"]
         path = self.root / (self.board + ".jsonl")
         path.write_text("".join(json.dumps({"kind": k, "data": {"player": 1}}) + "\n" for k in kinds))
         self.assertEqual([e["kind"] for e in boards.read(self.board)["entries"]], kinds)
@@ -64,10 +65,34 @@ class AgentTests(unittest.TestCase):
         self.assertTrue({"heroes", "abilities", "lobby_connect", "lobby_action", "micro", "chat_pair",
                          "emotes", "chat_status", "read_messageboard", "export_messageboard"} <= tools.keys())
         self.assertIn("steps", tools["micro"].inputSchema["required"])
-        self.assertEqual(len(tools), 55)
+        self.assertEqual(len(tools), 56)
+        self.assertIn("acknowledge_popup", tools)
         self.assertTrue({"game_controls", "retry_last_round"} <= tools.keys())
         self.assertIn("lobby_ready", tools)
         self.assertIn("resolve_cash", tools)
+
+    @patch("agent_mcp.time.sleep")
+    @patch("agent_mcp.call")
+    def test_notice_click_once_and_observe(self, call, _):
+        for following, reason in ((dict(popup=False), "cleared"),
+                                  (dict(popup=True, confirmation="other"), "another_prompt")):
+            call.reset_mock()
+            call.side_effect = [dict(submitted="acknowledge"), dict(popup=True), following]
+            self.assertEqual(agent.game_action("a", "acknowledge", "id")["reason"], reason)
+            self.assertEqual([c.args[0] for c in call.call_args_list],
+                             ["acknowledge", "game_controls", "game_controls"])
+            self.assertEqual(call.call_args_list[0].kwargs, {"match": "a", "confirmation": "id"})
+        with self.assertRaises(GameError):
+            agent.game_action("a", "acknowledge")
+
+    @patch("agent_mcp.time.sleep")
+    @patch("agent_mcp.call")
+    def test_retry_does_not_accept_a_separate_notice(self, call, _):
+        notice = dict(match="a", phase="playing", popup=True, rawLives=1, controls={
+            "actions": ["acknowledge"], "confirmation": "different"})
+        call.side_effect = [dict(actions=["retry_last_round"]), dict(request="token"), notice]
+        self.assertEqual(agent.retry_last_round("a")["reason"], "notice")
+        self.assertEqual(call.call_count, 3)
 
     @patch("agent_mcp.time.sleep")
     @patch("agent_mcp.call")

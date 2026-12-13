@@ -22,7 +22,7 @@ namespace BloonsAgent;
 
 public sealed partial class Agent : BloonsTD6Mod
 {
-    internal const string ModVersion = "1.4.0";
+    internal const string ModVersion = "1.4.1";
     private readonly RoundState rounds = new();
     private PipeHost? host;
     private string match = "";
@@ -56,6 +56,8 @@ public sealed partial class Agent : BloonsTD6Mod
     {
         plan = null;
         pendingMenu = null;
+        notices.Bind(null);
+        lastPopup = null;
         nextRecoveryCheck = restoredSince = lastMenuPress = 0;
         recoveries = 0;
         rounds.Reset();
@@ -168,7 +170,7 @@ public sealed partial class Agent : BloonsTD6Mod
         }
         Require(Arg(j, "match") == match, "Missing or stale match");
         Require(!Game.instance.IsInPublicCoop(), "Public co-op controls disabled");
-        if (op is "retry_last_round" or "confirm" or "cancel" or "next" or "resume" or "rejoin")
+        if (op is "retry_last_round" or "confirm" or "cancel" or "acknowledge" or "next" or "resume" or "rejoin")
             return Controls(j, op);
         if (op is "restart" or "home" or "freeplay")
         {

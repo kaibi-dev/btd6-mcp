@@ -12,6 +12,9 @@ namespace BloonsAgent;
 public sealed partial class Agent
 {
     private RecoveryGuard? pendingMenu;
+    private readonly NoticeGuard notices = new();
+    private sealed record PopupTrace(string kind, string type, bool payment, bool choice, bool enabled);
+    private PopupTrace? lastPopup;
     private long nextRecoveryCheck, restoredSince, lastMenuPress;
     private int recoveries;
     [ThreadStatic] private static RecoveryGuard? pressing;
@@ -36,10 +39,12 @@ public sealed partial class Agent
         try
         {
             if (!Ready) { restoredSince = 0; return; }
-            if (pendingMenu != null)
+            if (Popup) _ = ControlSnapshot(default);
+            else
             {
-                if (pendingMenu.Bound && !Popup) pendingMenu = null;
-                else if (!pendingMenu.Bound && Popup) _ = ControlSnapshot(default);
+                notices.Bind(null);
+                TracePopup(null);
+                if (pendingMenu?.Bound == true) pendingMenu = null;
             }
             bool over = B.Simulation.GameOver;
             if (phase == "playing")
@@ -51,7 +56,7 @@ public sealed partial class Agent
                 return;
             }
             if (!RecoveryGuard.Restored(phase, over, B.GetHealth(), I.IsFreePlay,
-                Popup || CurrentMenu?.TryCast<SummaryScreen>() != null || MenuBusy))
+                CurrentMenu?.TryCast<SummaryScreen>() != null))
             {
                 restoredSince = 0;
                 return;
@@ -63,7 +68,7 @@ public sealed partial class Agent
             restoredSince = 0;
             pendingMenu = null;
             pausedHere = false;
-            rounds.Reset();
+            if (!Active()) rounds.Reset();
             if (previous == "defeat")
             {
                 lastRequest = lastTransfer = null;
@@ -71,7 +76,7 @@ public sealed partial class Agent
                 foreach (var item in delivery.Queue.Where(i => i.Packet.kind is "cash" or "fulfilled" or "cancelled").ToArray())
                     delivery.Cancel(item.Packet.nonce, item.Packet.to);
             }
-            var data = new { previous, round = B.GetCurrentRound() + 1, recoveries = ++recoveries };
+            var data = new { previous, round = B.GetCurrentRound() + 1, recoveries = ++recoveries, popup = Popup };
             Emit("play_resumed", data);
             Log("play_resumed", data);
         }
@@ -88,6 +93,23 @@ public sealed partial class Agent
     private static bool Visible(GameObject? obj) => obj != null && obj.activeInHierarchy;
     private static Button? PopupButton(GameObject? obj) => !Visible(obj) ? null :
         obj!.GetComponent<Button>() ?? obj.GetComponentInChildren<Button>() ?? obj.GetComponentInParent<Button>();
+
+    private void TracePopup(PopupTrace? trace)
+    {
+        if (lastPopup == trace) return;
+        var name = trace == null ? "popup_closed" : lastPopup == null ? "popup_opened" : "popup_changed";
+        var data = new { player = PlayerId, dialog = trace ?? lastPopup };
+        lastPopup = trace;
+        Emit(name, data);
+        Log(name, data);
+    }
+
+    private static string? SafeLabel(string value, int limit)
+    {
+        if (value.Length > limit || System.Text.RegularExpressions.Regex.IsMatch(value,
+            @"(?i)account|sign[ -]?in|log[ -]?in|password|privacy|email|passcode|linking|https?://|@|\d{9}")) return null;
+        return value;
+    }
 
     private object ControlSnapshot(JsonElement j)
     {
@@ -117,28 +139,52 @@ public sealed partial class Agent
         }
         object? dialog = null;
         string? confirmation = null;
+        string? notice = null;
+        bool boundNotice = false;
         if (Popup)
         {
             if (PopupScreen.instance.TryGetActivePopup(out var pop) && pop != null && pop.IsActive)
             {
                 var reconnect = pop.TryCast<CoopDisconnectedPopup>();
                 if (reconnect != null) Add("rejoin", reconnect.rejoinButton, I.IsCoop);
-                if (pendingMenu != null)
+                bool paid = Visible(pop.cashObj) || Visible(pop.currentCashInfo);
+                bool choice = Visible(pop.cancelObj);
+                var title = pop.title?.text ?? "";
+                var body = pop.body?.text ?? "";
+                var label = pop.okText?.text ?? "";
+                long callback = pop.confirmCallback?.Pointer.ToInt64() ?? pop.AsyncConfirmCallback?.Pointer.ToInt64() ?? 0;
+                var ok = PopupButton(pop.okObj);
+                var type = pop.GetIl2CppType().Name;
+                var view = new NoticeGuard.View(match, pop.Pointer.ToInt64(), ok?.Pointer.ToInt64() ?? 0,
+                    callback, type, title, body, label, paid, choice, Visible(pop.spinnerObj));
+                notice = NoticeGuard.Identify(view, I.IsCoop, B.Model.gameMode, key => PopupScreen.Locs?.GetText(key) ?? "");
+                if (notice != null && !blocked)
                 {
-                    bool paid = Visible(pop.cashObj) || Visible(pop.currentCashInfo);
-                    var title = pop.title?.text ?? "";
-                    var body = pop.body?.text ?? "";
-                    var label = pop.okText?.text ?? "";
-                    long callback = pop.confirmCallback?.Pointer.ToInt64() ?? pop.AsyncConfirmCallback?.Pointer.ToInt64() ?? 0;
-                    if (pendingMenu.Matches(match, pointer, now, pop.Pointer.ToInt64(), callback,
-                        string.Join(" ", title, body, label), paid))
-                    {
-                        confirmation = pendingMenu.Id;
-                        dialog = new { title, body, label, action = pendingMenu.Action };
-                        Add("confirm", PopupButton(pop.okObj));
-                        Add("cancel", PopupButton(pop.cancelObj));
-                    }
+                    boundNotice = true;
+                    confirmation = notices.Bind(view);
+                    if (confirmation != null) Add("acknowledge", ok);
                 }
+                else if (pendingMenu?.Matches(match, pointer, now, view.popup, callback,
+                    string.Join(" ", title, body, label), paid) == true)
+                {
+                    confirmation = pendingMenu.Id;
+                    Add("confirm", ok);
+                    Add("cancel", PopupButton(pop.cancelObj));
+                }
+                string kind = notice ?? (reconnect != null ? "rejoin" : paid ? "payment" :
+                    confirmation != null ? "confirmation" : view.spinner ? "waiting" : "review");
+                bool readable = !paid && type == "Popup" && SafeLabel(title + " " + body, 2301) != null;
+                dialog = new { kind, type, title = readable ? SafeLabel(title, 300) : null,
+                    body = readable ? SafeLabel(body, 2000) : null, label = readable ? SafeLabel(label, 80) : null,
+                    cancel = readable && choice ? SafeLabel(pop.cancelText?.text ?? "", 80) : null,
+                    payment = paid, choice, okEnabled = Usable(ok), action = notice != null ? "acknowledge" :
+                        confirmation != null ? pendingMenu?.Action : null };
+                TracePopup(new(kind, type, paid, choice, Usable(ok)));
+            }
+            else
+            {
+                dialog = new { kind = "loading" };
+                TracePopup(new("loading", "", false, false, false));
             }
         }
         else if (team != null || solo != null)
@@ -164,6 +210,7 @@ public sealed partial class Agent
         else if (menu?.TryCast<LevelUpScreen>() is { } level) commands["next"] = level.OpenNextUnlockScreen;
         else if (menu?.TryCast<LevelUpKnowledgeScreen>() is { } knowledge) commands["next"] = knowledge.OnClick;
         else if (menu?.TryCast<LevelUpMonkeyMoneyScreen>() is { } money) commands["next"] = money.OnClick;
+        if (!boundNotice) notices.Bind(null);
         if (busy || blocked) commands.Clear();
         if (action == null)
             return new { match, phase, menu = Menu, popup = Popup, busy, blocked, recoveries, gameOver = B.Simulation.GameOver,
@@ -176,7 +223,12 @@ public sealed partial class Agent
         if (!commands.TryGetValue(action, out var submit))
             throw new InvalidOperationException("Control unavailable, covered, priced or still animating. Refresh game_controls.");
         string? requested = null;
-        if (action is "confirm" or "cancel")
+        if (action == "acknowledge")
+        {
+            Require(notice != null && notices.Consume(Arg(j, "confirmation")), "Stale notice. Refresh game_controls.");
+            requested = notice;
+        }
+        else if (action is "confirm" or "cancel")
         {
             Require(confirmation != null && Arg(j, "confirmation") == confirmation, "Stale confirmation");
             requested = pendingMenu!.Action;

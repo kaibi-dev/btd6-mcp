@@ -239,6 +239,34 @@ beforeRetry.Apply(notice, false, 100);
 beforeRetry.Invalidate();
 Check(beforeRetry.Snapshot(200).Single().status == "rewound", "Old request cannot be funded after retry");
 Console.WriteLine("Recovery, prompt identity, payment guards and rewound cash passed.");
+var localizedMessages = new Dictionary<string, string> {
+    ["GameContinuedTitle"] = "Round restored", ["GameContinuedDescription"] = "A teammate continued.",
+    ["GameRestartedTitle"] = "Restarted", ["GameRestartedDescription"] = "A teammate restarted.",
+    ["et_clickstitle"] = "CHIMPS", ["et_clicksdescription"] = "Rules for this mode.", ["OK"] = "Aceptar"
+};
+string Lookup(string id) => localizedMessages.GetValueOrDefault(id, id);
+var info = new NoticeGuard.View("a", 101, 102, 103, "Popup", "Round restored", "A teammate continued.",
+    "OK", false, false, false);
+Check(NoticeGuard.Identify(info, true, "Clicks", Lookup) == "GameContinued" &&
+    NoticeGuard.Identify(info with {title="Restarted", body="A teammate restarted.", label="Aceptar"},
+        true, "Clicks", Lookup) == "GameRestarted", "Localized co-op notices");
+var rules = info with { title="<b>CHIMPS</b>", body="Rules for this mode." };
+Check(NoticeGuard.Identify(rules, false, "Clicks", Lookup) == "mode_rules" &&
+    NoticeGuard.Identify(rules, false, "Easy", Lookup) == null, "Match current mode");
+foreach (var bad in new[] {info with {payment=true}, info with {choice=true}, info with {spinner=true},
+    info with {button=0}, info with {type="AccountPopup"}, info with {body="Buy a continue?"},
+    info with {title="Unrelated"}, info with {label="Spend"}})
+    Check(NoticeGuard.Identify(bad, true, "Clicks", Lookup) == null, "Refuse unrelated prompts");
+var guard = new NoticeGuard();
+var first = guard.Bind(info)!;
+Check(guard.Bind(info) == first && !guard.Consume("other") && guard.Consume(first) &&
+    guard.Bind(info) == null && !guard.Consume(first), "Consume once");
+guard.Bind(null);
+var second = guard.Bind(info)!;
+Check(first != second && guard.Bind(info with {popup=104}) != second && !guard.Consume(second), "Replaced notice");
+Check(RecoveryGuard.Restored("defeat", false, 1, false, resultScreen:false) &&
+    NoticeGuard.Identify(info, true, "Clicks", Lookup) == "GameContinued", "P2 can recover with notice open");
+Console.WriteLine("Co-op notices, safe acknowledgements and rejection cases passed.");
 using var local = new RelayCodec(room);
 using var remote = new RelayCodec(room);
 using var other = new RelayCodec(lobby);

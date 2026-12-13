@@ -52,6 +52,8 @@ internal sealed class RecoveryGuard
         _ => false
     };
 
-    public static bool Restored(string phase, bool gameOver, double health, bool freeplay, bool covered) =>
-        !gameOver && !covered && health > 0 && (phase == "defeat" || phase == "victory" && freeplay);
+    // A notice on one machine may remain open while the other player
+    // completes more rounds. Only the result screen represents a terminal UI.
+    public static bool Restored(string phase, bool gameOver, double health, bool freeplay, bool resultScreen) =>
+        !gameOver && !resultScreen && health > 0 && (phase == "defeat" || phase == "victory" && freeplay);
 }
