@@ -6,6 +6,53 @@ static void Check(bool ok, string name)
     if (!ok) throw new Exception(name);
 }
 
+Check(TowerXpGuard.SoloScope(true, false, true, false, false, false), "Normal solo XP scope");
+Check(!TowerXpGuard.SoloScope(true, true, true, false, false, false) &&
+    !TowerXpGuard.SoloScope(true, false, false, false, false, false) &&
+    !TowerXpGuard.SoloScope(true, false, true, true, false, false) &&
+    !TowerXpGuard.SoloScope(true, false, true, false, true, false) &&
+    !TowerXpGuard.SoloScope(true, false, true, false, false, true), "Non-solo/covered/ended XP scope rejected");
+Check(TowerXpGuard.RouteMatches("ExampleTower", "ExampleTower", false, 1, 1) &&
+    !TowerXpGuard.RouteMatches("ExampleTower", "Other", false, 1, 1) &&
+    !TowerXpGuard.RouteMatches("ExampleTower", "ExampleTower", true, 1, 1) &&
+    !TowerXpGuard.RouteMatches("ExampleTower", "ExampleTower", false, 1, 2), "Exact normal tower route");
+Check(TowerXpGuard.TierRank(0, new[] { 0, 1, 2, 3, 4 }) == 1 &&
+    TowerXpGuard.TierRank(4, new[] { 0, 1, 2, 3, 4 }) == 5 &&
+    TowerXpGuard.TierRank(1, new[] { 1, 2, 3, 4, 5 }) == 1 &&
+    TowerXpGuard.TierRank(0, new[] { 0, 1, 3, 4 }) == 0, "Tier order exact");
+Check(TowerXpGuard.Eligible(true, false, false, false, true, 1000, 300, 1, false), "First tier eligible");
+Check(TowerXpGuard.Eligible(true, false, false, false, true, 1000, 300, 2, true), "Prerequisite learned");
+Check(!TowerXpGuard.Eligible(true, false, false, false, true, 299, 300, 1, false) &&
+    !TowerXpGuard.Eligible(true, false, false, false, true, 1000, 300, 2, false) &&
+    !TowerXpGuard.Eligible(false, false, false, false, true, 1000, 300, 1, false) &&
+    !TowerXpGuard.Eligible(true, true, false, false, true, 1000, 300, 1, false) &&
+    !TowerXpGuard.Eligible(true, false, true, false, true, 1000, 300, 1, false) &&
+    !TowerXpGuard.Eligible(true, false, false, true, true, 1000, 300, 1, false) &&
+    !TowerXpGuard.Eligible(true, false, false, false, false, 1000, 300, 1, false),
+    "Insufficient XP, prerequisite, unowned, learned, Paragon, restricted or hidden denied");
+Check(TowerXpGuard.DisplayedPriceMatches("Example 1,000 XP", 1000) &&
+    !TowerXpGuard.DisplayedPriceMatches("Example 999 XP", 1000) &&
+    !TowerXpGuard.DisplayedPriceMatches("Example 0 XP", 0), "Exact positive XP price");
+Check(TowerXpGuard.CanLearn(true, true, true, true, true, false) &&
+    !TowerXpGuard.CanLearn(true, false, true, true, true, false) &&
+    !TowerXpGuard.CanLearn(true, true, false, true, true, false) &&
+    !TowerXpGuard.CanLearn(true, true, true, false, true, false) &&
+    !TowerXpGuard.CanLearn(true, true, true, true, false, false) &&
+    !TowerXpGuard.CanLearn(true, true, true, true, true, true), "Only exact native route, not pending");
+Check(TowerXpGuard.NativeEvent("PointerClick", "AcquireUpgradeAsync", 1, 1, 1, 1) &&
+    !TowerXpGuard.NativeEvent("PointerClick", "Purchase", 1, 1, 1, 1) &&
+    !TowerXpGuard.NativeEvent("PointerClick", "AcquireUpgradeAsync", 1, 2, 1, 1) &&
+    !TowerXpGuard.NativeEvent("PointerClick", "AcquireUpgradeAsync", 1, 1, 2, 1), "Native event exact");
+var xpToken = new TowerXpGuard();
+string xpConfirmation = xpToken.Bind("example screen", 100)!;
+Check(!xpToken.Consume(xpConfirmation, "different selection", 101) &&
+    xpToken.Consume(xpConfirmation, "example screen", 102) &&
+    !xpToken.Consume(xpConfirmation, "example screen", 103), "One use and exact state binding");
+xpToken.Bind(null, 104);
+string replacementXp = xpToken.Bind("example screen", 105)!;
+Check(xpConfirmation != replacementXp && !xpToken.Consume(replacementXp, "example screen", 15105),
+    "Token invalidated and expires");
+
 var room = ChatPacket.Room("match", "example");
 var lobby = ChatPacket.Room("lobby", "example");
 Check(room != lobby, "Different stages");

@@ -275,6 +275,18 @@ def game_action(match: str, action: Literal["start", "collect", "restart", "home
 
 
 @mcp.tool()
+def tower_xp_state(match: str):
+    """Read visible ordinary tower XP learning controls during solo play. Permanent XP is distinct from match cash upgrades."""
+    return call("tower_xp_state", match=match)
+
+
+@mcp.tool()
+def tower_xp_action(match: str, action: str, confirmation: str):
+    """Submit exactly one enabled tower_xp_state action with its one-use token. Learn only with earned tower XP, never a Paragon or purchase. Verify the result before another action."""
+    return call("tower_xp_action", match=match, action=action, confirmation=confirmation)
+
+
+@mcp.tool()
 def set_option(match: str, option: Literal["pause", "speed", "auto_start"], enabled: bool):
     """Set solo pause, fast-forward or automatic round start explicitly. Resume before buying."""
     return call(option, match=match, enabled=enabled)

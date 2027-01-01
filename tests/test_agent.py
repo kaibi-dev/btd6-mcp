@@ -65,13 +65,22 @@ class AgentTests(unittest.TestCase):
         self.assertTrue({"heroes", "abilities", "lobby_connect", "lobby_action", "micro", "chat_pair",
                          "emotes", "chat_status", "read_messageboard", "export_messageboard"} <= tools.keys())
         self.assertIn("steps", tools["micro"].inputSchema["required"])
-        self.assertEqual(len(tools), 58)
+        self.assertEqual(len(tools), 60)
+        self.assertTrue({"tower_xp_state", "tower_xp_action"} <= tools.keys())
         self.assertTrue({"maplist_maps", "maplist_play"} <= tools.keys())
         self.assertEqual(tools["maplist_play"].inputSchema["required"], ["code"])
         self.assertIn("acknowledge_popup", tools)
         self.assertTrue({"game_controls", "retry_last_round"} <= tools.keys())
         self.assertIn("lobby_ready", tools)
         self.assertIn("resolve_cash", tools)
+
+    @patch("agent_mcp.call")
+    def test_tower_xp_tools_pass_one_explicit_action(self, call):
+        agent.tower_xp_state("example")
+        call.assert_called_once_with("tower_xp_state", match="example")
+        call.reset_mock()
+        agent.tower_xp_action("example", "learn_upgrade:Example", "example-token")
+        call.assert_called_once_with("tower_xp_action", match="example", action="learn_upgrade:Example", confirmation="example-token")
 
     @patch("agent_mcp.time.sleep")
     @patch("agent_mcp.call")

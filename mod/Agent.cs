@@ -59,6 +59,8 @@ public sealed partial class Agent : BloonsTD6Mod
         plan = null;
         pendingMenu = null;
         notices.Bind(null);
+        towerXpToken.Bind(null, Environment.TickCount64);
+        towerXpContext = "";
         lastPopup = null;
         nextRecoveryCheck = restoredSince = lastMenuPress = 0;
         recoveries = 0;
@@ -83,6 +85,7 @@ public sealed partial class Agent : BloonsTD6Mod
     {
         PollMapDownload();
         ObserveRecovery();
+        ObserveTowerXp();
         DrainChat();
         RunMicro();
         host?.Pump(j => {
@@ -161,6 +164,7 @@ public sealed partial class Agent : BloonsTD6Mod
         {
             case "state": return State(j);
             case "game_controls": return Controls(j);
+            case "tower_xp_state": return TowerXp(j, false);
             case "shop": return Shop();
             case "map": return MapData(j);
             case "rounds": return Rounds(j);
@@ -175,6 +179,7 @@ public sealed partial class Agent : BloonsTD6Mod
         }
         Require(Arg(j, "match") == match, "Missing or stale match");
         Require(!Game.instance.IsInPublicCoop(), "Public co-op controls disabled");
+        if (op == "tower_xp_action") return TowerXp(j, true);
         if (op is "retry_last_round" or "confirm" or "cancel" or "acknowledge" or "next" or "resume" or "rejoin")
             return Controls(j, op);
         if (op is "restart" or "home" or "freeplay")

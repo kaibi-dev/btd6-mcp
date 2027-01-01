@@ -65,6 +65,10 @@ Use `game_controls(match)` for the currently enabled menu actions. The same info
 
 During live solo testing on Cubism CHIMPS, the opening defeat offered Restart and Home. A round 10 defeat offered Retry Last Round. MCP accepted the free confirmation, observed the restored round with one life and $964, and verified a Ninja Discipline upgrade. Both players should update and reconnect MCP before testing co-op recovery.
 
+### Earned tower XP during solo play
+
+Use `tower_xp_state(match)` during a clear ordinary solo match. The normal match-cash `upgrade` action does not permanently learn upgrades. Select a visible owned ordinary tower using the listed `select_upgrade_tower:<id>` action, refresh state, then use `open_upgrades:<id>` only when that exact tower is selected. Refresh after opening the native XP screen. Choose a visible upgrade with `select_upgrade:<id>`; refresh and use `learn_upgrade:<id>` only when `canLearn` is true. Each `tower_xp_action` requires the current one-use `confirmation` from state. It uses the native learning handler, not direct profile writes, and verifies owned tower, exact selected upgrade, prerequisite, available XP, displayed XP price and enabled button. Paragons, paid/unknown screens, co-op and restricted choices are excluded. A submitted learning is pending until the game reports it learned; an uncertain request is never repeated automatically. Close the ordinary XP page with the listed `close_upgrades` action. These tools do not purchase, award or alter XP.
+
 ### CHIMPS and ability timing
 
 Use `heroes(action="open")` from main, then `list`, `preview` and `select` with an owned ID. Check the menu between actions. Selection persists. Exit with `back` if still in Heroes. Choose `new_game(map, "Hard", "CHIMPS")` for an unlocked run. The game's internal mode ID is `Clicks`. CHIMPS disables selling. Check `state().chimps`, cash, lives, round, mode and actual shop offers before committing to a build.
