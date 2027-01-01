@@ -85,7 +85,7 @@ def maplist_play(code: str, seconds: int = 45):
 
 @mcp.tool()
 def new_game(map: str, difficulty: Literal["Easy", "Medium", "Hard"] = "Easy", mode: str | None = None):
-    """Start solo from the main menu. Use a map ID from maps. Default is standard. Hard accepts CHIMPS on unlocked maps."""
+    """Start solo from the main menu. Use a map ID from maps. Omit mode or use Standard for ordinary play. Hard accepts CHIMPS on unlocked maps."""
     return call("new_game", map=map, difficulty=difficulty, mode=mode)
 
 

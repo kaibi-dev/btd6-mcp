@@ -6,6 +6,33 @@ static void Check(bool ok, string name)
     if (!ok) throw new Exception(name);
 }
 
+foreach (var difficulty in new[] { "Easy", "Medium", "Hard" })
+{
+    Check(SoloGameMode.Resolve(difficulty, null) == "Standard", "Default native Standard");
+    Check(SoloGameMode.Resolve(difficulty, difficulty) == "Standard", "Legacy alias native Standard");
+    Check(SoloGameMode.Resolve(difficulty, "Standard") == "Standard", "Explicit native Standard");
+    Check(SoloGameMode.Resolve(difficulty, "standard") == "Standard", "Case-insensitive Standard");
+    Check(SoloGameMode.Resolve(difficulty, "Sandbox") == "Sandbox", "Sandbox unchanged");
+    Check(SoloGameMode.Resolve(difficulty, "") == null, "Empty mode rejected");
+    Check(SoloGameMode.Resolve(difficulty, "Coop") == null, "Unsupported mode rejected");
+}
+var modes = new[] {
+    ("Easy", "PrimaryOnly"), ("Easy", "Deflation"),
+    ("Medium", "MilitaryOnly"), ("Medium", "Reverse"), ("Medium", "Apopalypse"),
+    ("Hard", "MagicOnly"), ("Hard", "DoubleMoabHealth"), ("Hard", "HalfCash"),
+    ("Hard", "AlternateBloonsRounds"), ("Hard", "Impoppable"), ("Hard", "Clicks")
+};
+foreach (var (difficulty, mode) in modes)
+{
+    Check(SoloGameMode.Resolve(difficulty, mode) == mode, "Special mode unchanged");
+    foreach (var otherDifficulty in new[] { "Easy", "Medium", "Hard" }.Where(d => d != difficulty))
+        Check(SoloGameMode.Resolve(otherDifficulty, mode) == null, "Wrong difficulty mode rejected");
+}
+Check(SoloGameMode.Resolve("Hard", "CHIMPS") == "Clicks", "CHIMPS alias unchanged");
+Check(SoloGameMode.Resolve("Easy", "CHIMPS") == null, "Wrong difficulty CHIMPS rejected");
+Check(SoloGameMode.Resolve("Easy", "Hard") == null, "Wrong difficulty alias rejected");
+Check(SoloGameMode.Resolve("Impossible", "Standard") == null, "Invalid difficulty rejected");
+
 var room = ChatPacket.Room("match", "example");
 var lobby = ChatPacket.Room("lobby", "example");
 Check(room != lobby, "Different stages");

@@ -226,21 +226,21 @@ public sealed partial class Agent : BloonsTD6Mod
             }
             var difficulty = Arg(j, "difficulty");
             Require(difficulty is "Easy" or "Medium" or "Hard", "Invalid difficulty");
-            string mode = j.TryGetProperty("mode", out var m) ? Mode(m.GetString()!) : difficulty;
-            Require(mode == difficulty || mode == "Sandbox" || difficulty switch {
-                "Easy" => mode is "PrimaryOnly" or "Deflation",
-                "Medium" => mode is "MilitaryOnly" or "Reverse" or "Apopalypse",
-                "Hard" => mode is "MagicOnly" or "DoubleMoabHealth" or "HalfCash"
-                    or "AlternateBloonsRounds" or "Impoppable" or "Clicks",
-                _ => false
-            }, "Mode not available at that difficulty");
-            Require(unlocked && player.IsModeUnlocked(map.id, difficulty, mode, false), "Map or mode locked");
+            string? requested = null;
+            if (j.TryGetProperty("mode", out var m) && m.ValueKind != JsonValueKind.Null)
+            {
+                Require(m.ValueKind == JsonValueKind.String, "Invalid mode");
+                requested = m.GetString();
+            }
+            var mode = SoloGameMode.Resolve(difficulty, requested);
+            Require(mode != null, "Mode not available at that difficulty");
+            Require(unlocked && player.IsModeUnlocked(map.id, difficulty, mode!, false), "Map or mode locked");
             Require(!saved, "Map has a save. Use resume_save or choose a different map.");
             InGameData.CreateNewInstance();
             var data = InGameData.Editable;
             data.SetupNormalGame(map.id);
             data.selectedDifficulty = difficulty;
-            data.selectedMode = mode;
+            data.selectedMode = mode!;
             UI.instance.LoadGame();
             phase = "loading";
             return new { submitted = op, map.id, difficulty, mode };

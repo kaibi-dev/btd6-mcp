@@ -33,6 +33,11 @@ class TransportTests(unittest.TestCase):
         buf = io.BytesIO(packet)
         self.assertEqual(bridge.receive(lambda n: buf.read(min(n, 2))), data)
 
+    def test_new_game_default_and_standard_mode_frames(self):
+        for mode in (None, "Standard"):
+            request = {"op": "new_game", "map": "ExampleMap", "difficulty": "Hard", "mode": mode}
+            self.assertEqual(bridge.receive(io.BytesIO(bridge.frame(request)).read), request)
+
     def test_limits_and_disconnect(self):
         for packet in (b"", b"\xff"*4, b"\x08\x00\x00\x00{}"):
             with self.assertRaises(bridge.GameError):

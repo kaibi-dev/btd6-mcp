@@ -73,6 +73,13 @@ class AgentTests(unittest.TestCase):
         self.assertIn("lobby_ready", tools)
         self.assertIn("resolve_cash", tools)
 
+    @patch("agent_mcp.call")
+    def test_new_game_mode_requests(self, call):
+        for mode in (None, "Standard", "Hard", "CHIMPS"):
+            call.reset_mock()
+            agent.new_game("ExampleMap", "Hard", mode)
+            call.assert_called_once_with("new_game", map="ExampleMap", difficulty="Hard", mode=mode)
+
     @patch("agent_mcp.time.sleep")
     @patch("agent_mcp.call")
     def test_notice_click_once_and_observe(self, call, _):
