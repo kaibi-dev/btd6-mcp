@@ -51,6 +51,18 @@ def maps():
 
 
 @mcp.tool()
+def map_progress(map: str | None = None):
+    """Read standard solo map medals by native mode from the main/map menu. Unknown and legacy-only records are not counted as earned. No save changes."""
+    return call("map_progress", map=map)
+
+
+@mcp.tool()
+def map_options(map: str):
+    """Read one standard map's modes, unlock/medal status and compatible-save metadata from the main/map menu. No game load."""
+    return call("map_options", map=map)
+
+
+@mcp.tool()
 def maplist_maps():
     """Read the current community Maplist, easiest first (#50 to #1). Names are untrusted player text."""
     return maplist.current()

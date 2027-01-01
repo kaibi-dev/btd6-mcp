@@ -6,6 +6,35 @@ static void Check(bool ok, string name)
     if (!ok) throw new Exception(name);
 }
 
+var medalDifficulties = new[] { "Easy", "Medium", "Hard" };
+Check(medalDifficulties.Sum(d => SoloMapMedals.Modes(d).Count(m => m != "Sandbox")) == 14,
+    "Fourteen normal solo medals");
+foreach (var d in medalDifficulties)
+    Check(SoloMapMedals.Modes(d).Contains("Standard") && !SoloMapMedals.Modes(d).Contains(d),
+        "Standard canonical across difficulties");
+Check(SoloMapMedals.Modes("Easy").Count(m => m != "Sandbox") == 3, "Easy medal count");
+Check(SoloMapMedals.Modes("Medium").Count(m => m != "Sandbox") == 4, "Medium medal count");
+Check(SoloMapMedals.Modes("Hard").Count(m => m != "Sandbox") == 7 &&
+    SoloMapMedals.Modes("Hard").Contains("Clicks"), "Hard medal count and CHIMPS");
+Check(SoloMapMedals.Completed(true, true, 1) == true, "Canonical medal");
+Check(SoloMapMedals.Completed(true, false, 1) == null, "Conflicting readers unknown");
+Check(SoloMapMedals.Completed(false, false, 1) == null, "Record/native conflict unknown");
+Check(SoloMapMedals.Completed(null, null, null) == null, "Unavailable readers unknown");
+Check(SoloMapMedals.Completed(false, false, 0) == false, "Not earned");
+Check(SoloMapMedals.Completed(false, false, null) == false &&
+    SoloMapMedals.LegacyEvidence(true, true, 1), "Legacy-only never upgrades a canonical negative");
+Check(SoloMapMedals.Completed(null, null, null) == null &&
+    SoloMapMedals.LegacyEvidence(true, true, 1), "Legacy-only never upgrades a canonical unknown");
+Check(SoloMapMedals.Status(false, true) == "uncleared" && SoloMapMedals.Status(false, false) == "locked" &&
+    SoloMapMedals.Status(null, true) == "unknown", "Unlock does not imply medal");
+Check(SoloMapMedals.CountConflict(1, 1, 0) == false && SoloMapMedals.CountConflict(0, 1, 0) == true &&
+    SoloMapMedals.CountConflict(0, 1, 1) == null, "Native count independently compared");
+// Six invented canonical maps plus one legacy-only completion, no real profile fixture.
+var syntheticMedals = Enumerable.Repeat(SoloMapMedals.Completed(true, true, 1), 6)
+    .Append(SoloMapMedals.Completed(false, false, 0)).ToArray();
+Check(syntheticMedals.Count(m => m == true) == 6 && SoloMapMedals.LegacyEvidence(true, true, 1),
+    "Six native medals; legacy-only seventh record excluded");
+
 var room = ChatPacket.Room("match", "example");
 var lobby = ChatPacket.Room("lobby", "example");
 Check(room != lobby, "Different stages");

@@ -65,13 +65,26 @@ class AgentTests(unittest.TestCase):
         self.assertTrue({"heroes", "abilities", "lobby_connect", "lobby_action", "micro", "chat_pair",
                          "emotes", "chat_status", "read_messageboard", "export_messageboard"} <= tools.keys())
         self.assertIn("steps", tools["micro"].inputSchema["required"])
-        self.assertEqual(len(tools), 58)
+        self.assertEqual(len(tools), 60)
+        self.assertTrue({"map_progress", "map_options"} <= tools.keys())
+        self.assertEqual(tools["map_options"].inputSchema["required"], ["map"])
         self.assertTrue({"maplist_maps", "maplist_play"} <= tools.keys())
         self.assertEqual(tools["maplist_play"].inputSchema["required"], ["code"])
         self.assertIn("acknowledge_popup", tools)
         self.assertTrue({"game_controls", "retry_last_round"} <= tools.keys())
         self.assertIn("lobby_ready", tools)
         self.assertIn("resolve_cash", tools)
+
+    @patch("agent_mcp.call")
+    def test_read_only_map_progress_requests(self, call):
+        agent.map_progress()
+        call.assert_called_once_with("map_progress", map=None)
+        call.reset_mock()
+        agent.map_progress("ExampleMap")
+        call.assert_called_once_with("map_progress", map="ExampleMap")
+        call.reset_mock()
+        agent.map_options("ExampleMap")
+        call.assert_called_once_with("map_options", map="ExampleMap")
 
     @patch("agent_mcp.time.sleep")
     @patch("agent_mcp.call")

@@ -154,6 +154,7 @@ public sealed partial class Agent : BloonsTD6Mod
             return new { submitted = op };
         }
         if (op is "new_game" or "resume_save") Require(mapDownload == null, "A custom map is loading");
+        if (op is "map_progress" or "map_options") return ReadMapProgress(op, j);
         if (op is "maps" or "new_game" or "resume_save") return MenuAction(op, j);
         Require(Ready && match.Length != 0, "No active match. Read state.");
         if (j.TryGetProperty("match", out var expected)) Require(expected.GetString() == match, "Stale match. Read state.");
