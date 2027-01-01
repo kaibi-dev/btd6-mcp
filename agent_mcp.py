@@ -194,7 +194,7 @@ def game_controls(match: str):
 
 @mcp.tool()
 def acknowledge_popup(match: str, confirmation: str):
-    """Acknowledge one recognized teammate or mode notice using the token returned with the acknowledge action by game_controls. Never clicks a subsequent popup or accepts a payment or choice."""
+    """Acknowledge one recognized teammate, mode or solo first-time information notice using the token returned with the acknowledge action by game_controls. Never clicks a subsequent popup or accepts a payment or choice."""
     if not confirmation:
         raise GameError("Read game_controls for the current notice token")
     result = call("acknowledge", match=match, confirmation=confirmation)

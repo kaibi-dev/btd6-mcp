@@ -157,7 +157,10 @@ public sealed partial class Agent
                 var type = pop.GetIl2CppType().Name;
                 var view = new NoticeGuard.View(match, pop.Pointer.ToInt64(), ok?.Pointer.ToInt64() ?? 0,
                     callback, type, title, body, label, paid, choice, Visible(pop.spinnerObj));
-                notice = NoticeGuard.Identify(view, I.IsCoop, B.Model.gameMode, key => PopupScreen.Locs?.GetText(key) ?? "");
+                bool soloPlaying = !I.IsCoop && phase == "playing" && pendingMenu == null;
+                int activePopups = soloPlaying ? PopupScreen.instance.AllActivePopups().ToList().Count : 0;
+                notice = NoticeGuard.Identify(view, I.IsCoop, B.Model.gameMode,
+                    key => PopupScreen.Locs?.GetText(key) ?? "", soloPlaying, activePopups);
                 if (notice != null && !blocked)
                 {
                     boundNotice = true;

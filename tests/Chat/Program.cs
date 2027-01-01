@@ -257,6 +257,56 @@ foreach (var bad in new[] {info with {payment=true}, info with {choice=true}, in
     info with {button=0}, info with {type="AccountPopup"}, info with {body="Buy a continue?"},
     info with {title="Unrelated"}, info with {label="Spend"}})
     Check(NoticeGuard.Identify(bad, true, "Clicks", Lookup) == null, "Refuse unrelated prompts");
+// Synthetic resource values; no copied game text is needed for testing.
+var soloTipKeys = new[] {
+    "blackbloons", "camobloons", "camoreminder", "ceramicbloons", "fortifiedbloons",
+    "leadbloons", "moabclassbloons", "purplebloons", "regrowbloons", "whitebloons", "bad", "zomg",
+    "activatedabilities", "autostart", "aurabloon", "diamondbloon", "dynamitebloon",
+    "glassbloon", "golden", "retributionbloon", "ringleaderbloon"
+};
+string SoloLookup(string id) => id switch {
+    "ChangeTargeting" => "Example targeting title",
+    "TargetingOptionFirstTimePopup" => "Example targeting body",
+    "OK" => "Example localized OK",
+    _ => id.StartsWith("ft_", StringComparison.Ordinal) ? "Example " + id : id
+};
+foreach (var key in soloTipKeys)
+{
+    var tip = info with {
+        title = SoloLookup("ft_" + key + "title"),
+        body = SoloLookup("ft_" + key + "description"),
+        label = SoloLookup("OK")
+    };
+    string? IdentifyTip(NoticeGuard.View v, bool coop = false, bool playing = true, int count = 1) =>
+        NoticeGuard.Identify(v, coop, "Standard", SoloLookup, playing, count);
+    Check(IdentifyTip(tip) == "bloon_tip_" + key, "Exact solo information key pair");
+    Check(IdentifyTip(tip, coop:true) == null, "No new co-op acknowledgement");
+    Check(IdentifyTip(tip, playing:false) == null, "Only solo play context");
+    Check(IdentifyTip(tip, count:2) == null && IdentifyTip(tip, count:0) == null, "Exactly one active popup");
+    foreach (var badTip in new[] { tip with { payment=true }, tip with { choice=true }, tip with { spinner=true },
+        tip with { button=0 }, tip with { type="AccountPopup" }, tip with { title="Different title" },
+        tip with { body=tip.body+" extra" }, tip with { label="Buy" } })
+        Check(IdentifyTip(badTip) == null, "Refuse changed or unsafe solo information");
+    Check(NoticeGuard.Identify(tip, false, "Standard", _ => "", true, 1) == null,
+        "Missing localization never authorizes acknowledgement");
+}
+var targetingTip = info with { title = SoloLookup("ChangeTargeting"), body = SoloLookup("TargetingOptionFirstTimePopup") };
+Check(NoticeGuard.Identify(targetingTip, false, "Standard", SoloLookup, true, 1) == "bloon_tip_targeting",
+    "Exact targeting hint");
+foreach (var excluded in new[] { "loginprompt", "monkeyknowledge", "unknown" })
+{
+    var excludedTip = info with { title = SoloLookup("ft_" + excluded + "title"), body = SoloLookup("ft_" + excluded + "description") };
+    Check(NoticeGuard.Identify(excludedTip, false, "Standard", SoloLookup, true, 1) == null,
+        "Account, separate progression, and unknown prompts remain review-only");
+}
+var soloGuard = new NoticeGuard();
+var soloToken = soloGuard.Bind(targetingTip)!;
+Check(soloGuard.Consume(soloToken) && soloGuard.Bind(targetingTip) == null && !soloGuard.Consume(soloToken),
+    "Solo notice token consumed once");
+soloGuard.Bind(null);
+var replacement = soloGuard.Bind(targetingTip with { popup=104 })!;
+Check(replacement != soloToken && !soloGuard.Consume(soloToken), "Replaced solo notice rejects old token");
+
 var guard = new NoticeGuard();
 var first = guard.Bind(info)!;
 Check(guard.Bind(info) == first && !guard.Consume("other") && guard.Consume(first) &&

@@ -14,7 +14,8 @@ internal sealed class NoticeGuard
     private static string Plain(string value) =>
         Regex.Replace(Regex.Replace(value, "<[^>]*>", ""), @"\s+", " ").Trim();
 
-    internal static string? Identify(View v, bool coop, string mode, Func<string, string> lookup)
+    internal static string? Identify(View v, bool coop, string mode, Func<string, string> lookup,
+        bool soloPlaying = false, int activePopups = 0)
     {
         if (v.type != "Popup" || v.payment || v.choice || v.spinner || v.button == 0 ||
             v.title.Length > 300 || v.body.Length > 2000 || v.label.Length > 80) return null;
@@ -35,6 +36,22 @@ internal sealed class NoticeGuard
         if ((id is "clicks" or "impoppable" or "halfcash" or "deflation" or "apopalypse") &&
             Same(v.title, "et_" + id + "title") && Same(v.body, "et_" + id + "description"))
             return "mode_rules";
+
+        // Only first-time bloon/mechanics introductions during ordinary solo play.
+        // No generic OK fallback, account prompts, progression choices or purchases.
+        if (!coop && soloPlaying && activePopups == 1)
+        {
+            if (Same(v.title, "ChangeTargeting") && Same(v.body, "TargetingOptionFirstTimePopup"))
+                return "bloon_tip_targeting";
+            foreach (string key in new[] {
+                "blackbloons", "camobloons", "camoreminder", "ceramicbloons", "fortifiedbloons",
+                "leadbloons", "moabclassbloons", "purplebloons", "regrowbloons", "whitebloons", "bad", "zomg",
+                "activatedabilities", "autostart", "aurabloon", "diamondbloon", "dynamitebloon",
+                "glassbloon", "golden", "retributionbloon", "ringleaderbloon"
+            })
+                if (Same(v.title, "ft_" + key + "title") && Same(v.body, "ft_" + key + "description"))
+                    return "bloon_tip_" + key;
+        }
         return null;
     }
 
