@@ -65,13 +65,23 @@ class AgentTests(unittest.TestCase):
         self.assertTrue({"heroes", "abilities", "lobby_connect", "lobby_action", "micro", "chat_pair",
                          "emotes", "chat_status", "read_messageboard", "export_messageboard"} <= tools.keys())
         self.assertIn("steps", tools["micro"].inputSchema["required"])
-        self.assertEqual(len(tools), 58)
+        self.assertEqual(len(tools), 61)
+        self.assertIn("finish_game", tools)
+        self.assertTrue({"menu_state", "menu_back"} <= tools.keys())
         self.assertTrue({"maplist_maps", "maplist_play"} <= tools.keys())
         self.assertEqual(tools["maplist_play"].inputSchema["required"], ["code"])
         self.assertIn("acknowledge_popup", tools)
         self.assertTrue({"game_controls", "retry_last_round"} <= tools.keys())
         self.assertIn("lobby_ready", tools)
         self.assertIn("resolve_cash", tools)
+
+    @patch("agent_mcp.call")
+    def test_menu_state_and_back_requests(self, call):
+        agent.menu_state()
+        call.assert_called_once_with("menu_state")
+        call.reset_mock()
+        agent.menu_back()
+        call.assert_called_once_with("menu_back")
 
     @patch("agent_mcp.time.sleep")
     @patch("agent_mcp.call")

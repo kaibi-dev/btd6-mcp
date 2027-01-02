@@ -33,6 +33,12 @@ class TransportTests(unittest.TestCase):
         buf = io.BytesIO(packet)
         self.assertEqual(bridge.receive(lambda n: buf.read(min(n, 2))), data)
 
+    def test_menu_state_fixture(self):
+        result = {"menu": "MainMenuUi", "mainReady": True, "titleReady": False,
+                  "canBack": False, "popup": False, "busy": False}
+        reply = {"ok": True, "result": result}
+        self.assertEqual(bridge.unwrap(bridge.receive(io.BytesIO(bridge.frame(reply)).read)), result)
+
     def test_limits_and_disconnect(self):
         for packet in (b"", b"\xff"*4, b"\x08\x00\x00\x00{}"):
             with self.assertRaises(bridge.GameError):

@@ -135,6 +135,7 @@ public sealed partial class Agent : BloonsTD6Mod
     {
         var op = Arg(j, "op");
         if (op == "heroes") return HeroMenu(j);
+        if (op is "menu_state" or "menu_back") return SoloMenuState(op == "menu_back");
         if (op is "lobby_state" or "lobby_action" or "lobby_ready" or "lobby_start_checked") return Lobby(j, op);
         if (op is "chat_read" or "chat_send" or "chat_pair" or "chat_status" or "chat_probe") return Chat(op, j);
         if (op == "events")
@@ -149,7 +150,7 @@ public sealed partial class Agent : BloonsTD6Mod
         if (op == "title")
         {
             var title = UnityEngine.Object.FindObjectOfType<TitleScreen>();
-            Require(!Ready && title != null && title.startButton.isActiveAndEnabled && title.startButton.interactable && !title.playButtonClicked, "Start button unavailable");
+            Require(TitleReady(title), "Start button unavailable or a warning needs review");
             title!.OnPlayButtonClicked();
             return new { submitted = op };
         }
@@ -195,7 +196,7 @@ public sealed partial class Agent : BloonsTD6Mod
 
     private object MenuAction(string op, JsonElement j)
     {
-        Require(!Ready && (op == "maps" || phase == "menu" && (Menu is "MainMenu" or "MainMenuUi")), "Return to the main menu first");
+        Require(!Ready && (op == "maps" || phase == "menu" && MainReady()), "Return to the clear main menu first");
         var player = Game.Player;
         var maps = GameData.Instance.mapSet.StandardMaps.ToList();
         var choices = new List<object>();

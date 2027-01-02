@@ -205,7 +205,7 @@ public sealed partial class Agent
         {
             Add("resume", pause.continueButton);
             Add("home", pause.homeButton);
-            Add("restart", pause.restartButton, B.Model.gameMode == "Clicks");
+            Add("restart", pause.restartButton, RecoveryGuard.CanRestartFromPause(Menu, phase, I.IsCoop, B.Simulation.GameOver));
         }
         else if (menu?.TryCast<LevelUpScreen>() is { } level) commands["next"] = level.OpenNextUnlockScreen;
         else if (menu?.TryCast<LevelUpKnowledgeScreen>() is { } knowledge) commands["next"] = knowledge.OnClick;

@@ -124,3 +124,122 @@ def play(match, through, seconds, cash_goal, stop_on_leak):
                 break
         time.sleep(.2)
     return {"reason": reason, "state": s}
+
+
+
+def finish_result(rpc, match, action, seconds=15, *, clock=time.monotonic, sleep=time.sleep):
+    """One requested result action. A lost response never justifies pressing again."""
+    if action not in ("next", "home", "freeplay", "restart") or not match:
+        raise GameError("Explicit result action and current match token required")
+    if not 1 <= seconds <= 30:
+        raise GameError("Choose 1-30 seconds")
+    steps = []
+    deadline = clock() + seconds
+
+    def stop(reason, **extra):
+        return dict(reason=reason, steps=steps, **extra)
+
+    def submit(op, **args):
+        result = rpc(op, **args)
+        steps.append({"op": op, "result": result})
+        return result
+
+    state = rpc("state", compact=True)
+    pause_restart = (action == "restart" and state.get("phase") == "playing" and
+                     state.get("menu") == "PauseScreenUI" and not state.get("terminal") and not state.get("gameOver"))
+    if (not state.get("inMatch") or state.get("match") != match or state.get("coop") or
+            (state.get("phase") not in ("victory", "defeat") and not pause_restart)):
+        return stop("not_current_solo_result", state=state)
+    if ((action in ("next", "freeplay") and state.get("phase") != "victory") or
+            (action == "restart" and not pause_restart and state.get("phase") != "defeat")):
+        return stop("action_wrong_result", state=state)
+    original = state
+    if action == "restart" and (not all(isinstance(original.get(k), str) and original[k]
+            for k in ("map", "difficulty", "mode", "hero")) or type(original.get("startRound")) is not int):
+        return stop("restart_state_unverified", state=state)
+    view = rpc("game_controls", match=match)
+    valid_menu = view.get("menu") in (("PauseScreenUI",) if pause_restart
+                                    else ("DefeatUI",) if action == "restart"
+                                    else ("VictoryUI", "RewardsUI") if action == "next"
+                                    else (("VictoryUI",) if state.get("phase") == "victory" else ("DefeatUI",)) if action == "home"
+                                    else ("VictoryUI",))
+    if (not valid_menu or view.get("phase") != state.get("phase") or view.get("popup") or
+            view.get("blocked") or view.get("busy") or action not in view.get("actions", [])):
+        return stop("result_action_unavailable", controls=view)
+    if clock() >= deadline:
+        return stop("deadline_before_submission", controls=view)
+
+    prior_menu = view["menu"]
+    try:
+        requested = submit(action, match=match).get("request")
+        confirmed = False
+        new_match = None
+        while clock() < deadline:
+            state = rpc("state", compact=True)
+            if not state.get("inMatch"):
+                if action == "restart":
+                    # A full native reload may briefly have no active match.
+                    sleep(.2)
+                    continue
+                if action not in ("home", "next"):
+                    return stop("match_exited", state=state)
+                menu = rpc("menu_state")
+                if menu.get("popup"):
+                    return stop("review_result_popup", state=state, menuState=menu)
+                if menu.get("mainReady") and not menu.get("busy"):
+                    return stop("returned_to_menu", state=state, menuState=menu)
+                sleep(.2)
+                continue
+            if action == "restart" and new_match and state.get("match") != new_match:
+                return stop("unexpected_match_change", state=state)
+            if state.get("match") != match or state.get("coop"):
+                if action == "restart" and isinstance(state.get("match"), str) and state["match"] and state["match"] != match and not state.get("coop"):
+                    new_match = state["match"]
+                    identity = ("map", "difficulty", "mode", "hero", "startRound")
+                    if any(state.get(k) is not None and state[k] != original[k] for k in identity):
+                        return stop("unexpected_match_change", state=state)
+                    if any(state.get(k) is None for k in (*identity, "phase", "terminal", "round", "lives", "active")):
+                        # Missing observations are not success. Read only until the deadline.
+                        sleep(.2)
+                        continue
+                    if (state.get("phase") == "playing" and not state.get("terminal") and not state.get("gameOver") and
+                            type(state.get("round")) is int and state["round"] == original["startRound"] and
+                            type(state.get("lives")) in (int, float) and state["lives"] > 0 and
+                            state.get("active") is False and not state.get("popup") and state.get("menu") == ""):
+                        return stop("restarted", state=state)
+                    return stop("restart_state_unverified", state=state)
+                return stop("unexpected_match_change", state=state)
+            if state.get("popup"):
+                controls = rpc("game_controls", match=match)
+                dialog = controls.get("dialog") or {}
+                if (not confirmed and not controls.get("busy") and not controls.get("blocked") and
+                        requested and requested == controls.get("confirmation") and
+                        controls.get("pending") == action and dialog.get("kind") == "confirmation" and
+                        dialog.get("action") == action and dialog.get("payment") is False and
+                        "confirm" in controls.get("actions", [])):
+                    confirmed = True
+                    submit("confirm", match=match, confirmation=requested)
+                    sleep(.2)
+                    continue
+                if controls.get("busy"):
+                    sleep(.2)
+                    continue
+                return stop("review_result_popup", controls=controls, state=state)
+            if action == "freeplay" and state.get("phase") == "playing" and state.get("freeplay") and not state.get("terminal"):
+                return stop("freeplay_resumed", state=state)
+            if action == "next":
+                controls = state.get("controls") or {}
+                menu = state.get("menu")
+                if menu in ("VictoryUI", "RewardsUI") and controls and not controls.get("busy") and not controls.get("blocked"):
+                    if menu != prior_menu:
+                        return stop("next_screen", state=state)
+                    # Next can reveal Home/Freeplay on the same VictoryUI instance.
+                    actions = set(controls.get("actions", []))
+                    if menu == "VictoryUI" and state.get("phase") == "victory" and "next" not in actions and {"home", "freeplay"} <= actions:
+                        return stop("next_screen", state=state)
+                elif menu and menu != prior_menu and menu not in ("VictoryUI", "RewardsUI") and not controls.get("busy"):
+                    return stop("review_result_screen", state=state)
+            sleep(.2)
+        return stop("submitted_unverified", state=state)
+    except GameError as exc:
+        return stop("submitted_unverified", followupError=str(exc))

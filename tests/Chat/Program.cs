@@ -6,6 +6,28 @@ static void Check(bool ok, string name)
     if (!ok) throw new Exception(name);
 }
 
+Check(SoloMenuGuard.Clear(true, false, false, false), "Clear ordinary menu");
+Check(!SoloMenuGuard.Clear(false, false, false, false) && !SoloMenuGuard.Clear(true, true, false, false) &&
+    !SoloMenuGuard.Clear(true, false, true, false) && !SoloMenuGuard.Clear(true, false, false, true),
+    "Hidden, busy, popup or active match is not clear");
+foreach (var (screen, type) in new[] {
+    ("MapSelectUI", "MapSelectScreen"), ("DifficultySelectUI", "DifficultySelectScreen"),
+    ("ModeSelectUI", "ModeScreen"), ("HeroDetailsUI", "HeroUpgradeDetails")
+})
+{
+    Check(SoloMenuGuard.SafeBack(screen, type, true, false), "Known ordinary menu back");
+    Check(!SoloMenuGuard.SafeBack(screen, type, false, false) &&
+        !SoloMenuGuard.SafeBack(screen, type, true, true) &&
+        !SoloMenuGuard.SafeBack(screen, "UnknownType", true, false), "Reject unsafe menu back");
+}
+Check(!SoloMenuGuard.SafeBack("StoreUI", "StoreScreen", true, false), "Store never backed");
+Check(SoloMenuGuard.IsMainReady("MainMenu", true, true, false, false, false), "Ordinary main ready");
+Check(!SoloMenuGuard.IsMainReady("MainMenu", true, true, true, false, false) &&
+    !SoloMenuGuard.IsMainReady("MainMenu", true, true, false, true, false) &&
+    !SoloMenuGuard.IsMainReady("MainMenu", true, true, false, false, true) &&
+    !SoloMenuGuard.IsMainReady("MainMenu", false, true, false, false, false) &&
+    !SoloMenuGuard.IsMainReady("MainMenu", true, false, false, false, false), "Main readiness guards");
+
 var room = ChatPacket.Room("match", "example");
 var lobby = ChatPacket.Room("lobby", "example");
 Check(room != lobby, "Different stages");
@@ -209,6 +231,23 @@ disconnected.Apply(notice, false, 100);
 disconnected.Disconnect(1, Array.Empty<int>());
 Check(disconnected.Snapshot(200).Single().status == "disconnected", "Expire requests on peer departure");
 Console.WriteLine("Native routes, emotes, chat, timeline, terminal phases, round clocks, two-peer readiness and cash ledger passed.");
+Check(RecoveryGuard.CanRestartFromPause("PauseScreenUI", "playing", false, false),
+    "Ordinary live solo pause may offer a native restart");
+Check(!RecoveryGuard.CanRestartFromPause("PauseScreenUI", "playing", true, false) &&
+    !RecoveryGuard.CanRestartFromPause("PauseScreenUI", "playing", false, true) &&
+    !RecoveryGuard.CanRestartFromPause("PauseScreenUI", "defeat", false, false) &&
+    !RecoveryGuard.CanRestartFromPause("PauseScreenUI", "victory", false, false) &&
+    !RecoveryGuard.CanRestartFromPause("VictoryUI", "playing", false, false) &&
+    !RecoveryGuard.CanRestartFromPause("", "playing", false, false),
+    "Do not offer pause restart in co-op, terminal or unrelated screens");
+var pauseRestart = new RecoveryGuard("run", 100, "restart", 1000) { Callback = 17 };
+Check(!pauseRestart.Matches("other", 100, 1100, 42, 17, "Restart?", false) &&
+    !pauseRestart.Matches("run", 101, 1100, 42, 17, "Restart?", false) &&
+    !pauseRestart.Matches("run", 100, 1100, 42, 17, "Restart?", true) &&
+    !pauseRestart.Matches("run", 100, 1100, 42, 18, "Restart?", false) &&
+    pauseRestart.Matches("run", 100, 1100, 42, 17, "重新开始？", false) &&
+    !pauseRestart.Matches("run", 100, 1200, 43, 17, "重新开始？", false),
+    "Native pause restart requires the current free confirmation with exact callback and popup");
 var recovery = new RecoveryGuard("run", 100, "retry_last_round", 1000);
 const string prompt = "Retry Last Round? Are you sure? Yes";
 Check(!recovery.Matches("run", 100, 1100, 41, 50, "Restart game?", false) &&

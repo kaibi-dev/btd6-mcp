@@ -31,12 +31,21 @@ public sealed partial class Agent
         var menu = CurrentMenu;
         var action = Arg(j, "action");
         var main = menu?.TryCast<MainMenu>();
-        if (action == "open" && main != null) { Press(main.heroesBtn); return new { submitted = action }; }
+        if (action == "open" && main != null)
+        {
+            Require(MainReady(), "Return to the clear main menu");
+            Press(main.heroesBtn);
+            return new { submitted = action };
+        }
         var screen = menu?.TryCast<HeroUpgradeDetails>() ?? throw new InvalidOperationException("Open Heroes from the main menu first");
+        Require(Menu == "HeroDetailsUI" && SoloMenuGuard.Clear(MenuVisible(screen), SoloMenuBusy, Popup, Ready),
+            "Wait for the ordinary Hero details screen");
         if (action == "back") { MenuManager.instance!.Back(); return new { submitted = action }; }
         var choices = screen.heroButtons.ToList().Where(b => b != null && b.gameObject.activeInHierarchy)
             .Select(b => new { id = b.HeroId, owned = Game.Player.HasUnlockedHero(b.HeroId, true) }).ToArray();
-        if (action == "list") return new { choices, displayed = screen.DisplayedHeroId, canSelect = Usable(screen.selectButton) };
+        if (action == "list") return new { choices, displayed = screen.DisplayedHeroId,
+            canSelect = Usable(screen.selectButton), selected = choices.Any(h => h.id == screen.DisplayedHeroId && h.owned) &&
+                MenuVisible(screen.selectedText) && !Usable(screen.selectButton) };
         var id = Arg(j, "id");
         Require(choices.Any(h => h.id == id && h.owned), "Choose an unlocked hero from list");
         if (action == "preview") screen.HeroButtonClicked(id);

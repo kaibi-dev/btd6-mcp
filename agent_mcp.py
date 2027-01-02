@@ -45,6 +45,18 @@ def title():
 
 
 @mcp.tool()
+def menu_state():
+    """Read title/main/ordinary solo menu readiness without clicking. Warnings and transitions are not ready."""
+    return call("menu_state")
+
+
+@mcp.tool()
+def menu_back():
+    """Return once from the observed ordinary map, difficulty, mode or hero menu. Never back through a match, warning or co-op menu."""
+    return call("menu_back")
+
+
+@mcp.tool()
 def maps():
     """List standard maps with unlock and save status from the main menu."""
     return call("maps")
@@ -272,6 +284,12 @@ def game_action(match: str, action: Literal["start", "collect", "restart", "home
     if action == "retry_last_round":
         return retry_last_round(match)
     return call(action, match=match)
+
+
+@mcp.tool()
+def finish_game(match: str, action: Literal["next", "home", "freeplay", "restart"], seconds: float = 15):
+    """Submit one explicitly requested solo result button or native pause restart and observe its effect. Restart verifies a new initial match with the same settings. Never spend currency; an unknown prompt stops for review."""
+    return planning.finish_result(call, match, action, seconds)
 
 
 @mcp.tool()

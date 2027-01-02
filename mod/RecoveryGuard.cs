@@ -52,6 +52,11 @@ internal sealed class RecoveryGuard
         _ => false
     };
 
+    // A live solo pause screen may expose the native restart button in any mode.
+    // The caller separately checks whether that button is visible and interactable.
+    public static bool CanRestartFromPause(string menu, string phase, bool coop, bool gameOver) =>
+        menu == "PauseScreenUI" && phase == "playing" && !coop && !gameOver;
+
     // A notice on one machine may remain open while the other player
     // completes more rounds. Only the result screen represents a terminal UI.
     public static bool Restored(string phase, bool gameOver, double health, bool freeplay, bool resultScreen) =>
